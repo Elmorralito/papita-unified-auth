@@ -1,0 +1,43 @@
+"""Domain errors mapped to canonical platform error envelopes in presentation."""
+
+from __future__ import annotations
+
+
+class DomainError(Exception):
+    """Base class for all domain-rule violations in Papita Unified Auth."""
+
+
+class PrincipalInactiveError(DomainError):
+    """Raised when a principal or tenant membership is not in an active state."""
+
+
+class MembershipExpiredError(DomainError):
+    """Raised when a time-boxed external membership has passed its expiry timestamp."""
+
+
+class ChannelZoneDeniedError(DomainError):
+    """Raised when a principal attempts to enter an application from an unpermitted zone."""
+
+
+class MfaRequiredForZoneError(DomainError):
+    """Raised when the requested network zone requires MFA proof absent from the session."""
+
+
+class ManifestValidationError(DomainError):
+    """Raised when an application access manifest or role permission set violates invariants."""
+
+
+class ManifestBreakingChangeError(DomainError):
+    """Raised when activating a manifest would orphan active grants or scope instances."""
+
+
+class CustomRolesDisabledError(DomainError):
+    """Raised when creating a custom role on an application that disables custom roles."""
+
+
+class InvalidGrantScopeError(DomainError):
+    """Raised when a role grant omits, mis-types or mismatches its target scope instance."""
+
+
+class StaleSyncRevisionError(DomainError):
+    """Raised when an incoming sync revision is older than or equal to the applied revision."""

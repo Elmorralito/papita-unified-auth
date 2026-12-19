@@ -1,0 +1,116 @@
+"""App factory: wires settings, error mapping, readiness checks and routers."""
+
+from __future__ import annotations
+
+import redis
+from fastapi import FastAPI
+from papita.core import ErrorRegistry
+from papita.core.logging import configure_logging
+from papita.data import build_engine
+from papita.web import HealthRegistry, create_app
+
+from papita_unified_auth import __version__
+from papita_unified_auth.domain.errors import (
+    ChannelZoneDeniedError,
+    CustomRolesDisabledError,
+    DomainError,
+    InvalidGrantScopeError,
+    ManifestBreakingChangeError,
+    ManifestValidationError,
+    MembershipExpiredError,
+    MfaRequiredForZoneError,
+    PrincipalInactiveError,
+    StaleSyncRevisionError,
+)
+from papita_unified_auth.infrastructure import health as checks
+from papita_unified_auth.presentation.routers import router
+from papita_unified_auth.settings import AppSettings, get_settings
+
+
+def register_domain_errors(errors: ErrorRegistry) -> ErrorRegistry:
+    """Register domain exception classes with HTTP status codes and safe public messages."""
+    errors.register(DomainError, http_status=422, code="DOMAIN_RULE_VIOLATED")
+    errors.register(
+        PrincipalInactiveError,
+        http_status=403,
+        code="PRINCIPAL_INACTIVE",
+        message="The account or membership is not active.",
+    )
+    errors.register(
+        MembershipExpiredError,
+        http_status=403,
+        code="MEMBERSHIP_EXPIRED",
+        message="The tenant membership has expired.",
+    )
+    errors.register(
+        ChannelZoneDeniedError,
+        http_status=403,
+        code="CHANNEL_ZONE_DENIED",
+        message="Access to this application is not permitted from the current network zone.",
+    )
+    errors.register(
+        MfaRequiredForZoneError,
+        http_status=403,
+        code="MFA_REQUIRED_FOR_ZONE",
+        message="Multi-factor authentication is required for this network zone.",
+    )
+    errors.register(
+        ManifestValidationError,
+        http_status=422,
+        code="MANIFEST_VALIDATION_FAILED",
+        message="The access manifest or role definition failed validation.",
+    )
+    errors.register(
+        ManifestBreakingChangeError,
+        http_status=409,
+        code="MANIFEST_BREAKING_CHANGE",
+        message="The manifest removes roles or scope types referenced by active grants.",
+    )
+    errors.register(
+        CustomRolesDisabledError,
+        http_status=422,
+        code="CUSTOM_ROLES_DISABLED",
+        message="Custom roles are not enabled for this application.",
+    )
+    errors.register(
+        InvalidGrantScopeError,
+        http_status=422,
+        code="INVALID_GRANT_SCOPE",
+        message="The role grant target scope is invalid for this role.",
+    )
+    errors.register(
+        StaleSyncRevisionError,
+        http_status=409,
+        code="STALE_SYNC_REVISION",
+        message="The sync payload revision is older than the currently applied state.",
+    )
+    return errors
+
+
+def build_app(settings: AppSettings | None = None) -> FastAPI:
+    """Build the ASGI app; tests pass their own settings."""
+    settings = settings or get_settings()
+    configure_logging(
+        service=settings.service_name,
+        environment=settings.environment.value,
+        level=settings.log_level,
+        json_output=settings.log_json,
+    )
+
+    errors = register_domain_errors(ErrorRegistry())
+
+    health = HealthRegistry()
+    engine = build_engine(settings.database_url, application_name=settings.service_name)
+    health.add("database", checks.database_check(engine))
+    client = redis.Redis.from_url(
+        settings.redis_url.get_secret_value(), socket_timeout=2, socket_connect_timeout=2
+    )
+    health.add("redis", checks.redis_check(client))
+
+    return create_app(
+        settings,
+        routers=[router],
+        health=health,
+        error_registry=errors,
+        version=__version__,
+    )
