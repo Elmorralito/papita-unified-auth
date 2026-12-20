@@ -35,6 +35,10 @@ class AppSettings(PlatformSettings):
     sso_session_idle_seconds: int = Field(default=3600, ge=300, le=86400)
     sso_session_absolute_seconds: int = Field(default=28800, ge=3600, le=604800)
 
+    # Grant sync: the master secret every per-application webhook key is derived from. Unset
+    # means the relay worker refuses to start; the API still records batches in the outbox.
+    grant_sync_signing_secret: SecretStr | None = Field(default=None, repr=False)
+
     @property
     def sso_configured(self) -> bool:
         """True when every value the single sign-on flow needs is present."""
@@ -56,6 +60,12 @@ class AppSettings(PlatformSettings):
     def _session_secret(cls, value: SecretStr) -> SecretStr:
         """Refuse short, low-entropy or placeholder secrets."""
         return require_secret(value, name="session_secret")
+
+    @field_validator("grant_sync_signing_secret")
+    @classmethod
+    def _grant_sync_secret(cls, value: SecretStr | None) -> SecretStr | None:
+        """When present it must be a real secret; absent is allowed (the relay then cannot run)."""
+        return None if value is None else require_secret(value, name="grant_sync_signing_secret")
 
 
 @lru_cache(maxsize=1)

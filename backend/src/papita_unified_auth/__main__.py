@@ -1,4 +1,4 @@
-"""Container entrypoint: ``papita-unified-auth api`` | ``migrate`` | ``--version``."""
+"""Container entrypoint: ``papita-unified-auth api`` | ``relay`` | ``migrate`` | ``--version``."""
 
 from __future__ import annotations
 
@@ -29,6 +29,29 @@ def _api() -> int:
     return 0
 
 
+def _relay() -> int:
+    """Deliver queued grant batches to applications until SIGTERM or SIGINT."""
+    import signal  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+
+    from papita.core.logging import configure_logging  # noqa: PLC0415
+
+    from papita_unified_auth.infrastructure.relay_worker import run_relay  # noqa: PLC0415
+    from papita_unified_auth.settings import get_settings  # noqa: PLC0415
+
+    settings = get_settings()
+    configure_logging(
+        service=f"{settings.service_name}-relay",
+        environment=settings.environment.value,
+        level=settings.log_level,
+        json_output=settings.log_json,
+    )
+    stop = threading.Event()
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, lambda _signum, _frame: stop.set())
+    return run_relay(settings, stop)
+
+
 def _migrate() -> int:
     """Apply every pending Alembic migration (the pre-deploy Job runs this)."""
     from alembic import command  # noqa: PLC0415
@@ -42,6 +65,7 @@ def _migrate() -> int:
 
 COMMANDS = {
     "api": _api,
+    "relay": _relay,
     "migrate": _migrate,
 }
 
