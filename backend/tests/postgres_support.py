@@ -62,5 +62,6 @@ def migrate_fresh_database(engine: Engine) -> None:
                 ("INSERT INTO alembic_version", "CREATE TABLE alembic_version", "UPDATE alembic_version")
             )
             if cleaned and cleaned not in {"BEGIN", "COMMIT"} and not is_alembic_meta:
-                conn.execute(text(cleaned))
+                # Offline rendering already escapes "%" as "%%"; text() would escape it twice.
+                conn.execute(text(cleaned.replace("%%", "%")))
         conn.execute(text(f"GRANT {TENANCY.app_role} TO CURRENT_USER"))

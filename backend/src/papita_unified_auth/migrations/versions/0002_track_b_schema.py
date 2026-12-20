@@ -313,9 +313,7 @@ def upgrade() -> None:
             server_default=sa.func.now(),
             nullable=False,
         ),
-        sa.CheckConstraint(
-            "last_sync_revision >= 0", name="ck_tenant_app_subscription_sync_revision_nonneg"
-        ),
+        sa.CheckConstraint("last_sync_revision >= 0", name="ck_tenant_app_subscription_sync_revision_nonneg"),
         sa.CheckConstraint(
             "zone_ceiling <@ ARRAY['public', 'vpn', 'lan']::varchar[]",
             name="ck_tenant_app_subscription_zones_valid",
@@ -481,9 +479,7 @@ def upgrade() -> None:
             "role_source IN ('manifest_builtin', 'tenant_custom')",
             name="ck_principal_role_grant_role_source_valid",
         ),
-        sa.CheckConstraint(
-            "sync_revision >= 1", name="ck_principal_role_grant_sync_revision_positive"
-        ),
+        sa.CheckConstraint("sync_revision >= 1", name="ck_principal_role_grant_sync_revision_positive"),
         sa.ForeignKeyConstraint(
             ["tenant_id"], ["tenant.id"], ondelete="RESTRICT", name="fk_principal_role_grant_tenant"
         ),

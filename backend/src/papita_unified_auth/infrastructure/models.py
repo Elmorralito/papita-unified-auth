@@ -98,9 +98,7 @@ class AppRegistrationModel(TimestampMixin, Base):
     """Onboarded application registration and zone ceiling (Ring 1 global table)."""
 
     __tablename__ = "app_registration"
-    __table_args__ = (
-        CheckConstraint("status IN ('active', 'disabled')", name="status_valid"),
-    )
+    __table_args__ = (CheckConstraint("status IN ('active', 'disabled')", name="status_valid"),)
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     slug: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
@@ -200,9 +198,7 @@ class ChannelAccessPolicyModel(TenantOwnedMixin, TimestampMixin, Base):
     __tablename__ = "channel_access_policy"
     __table_args__ = (
         composite_fk(("tenant_id", "membership_id"), "tenant_membership", ondelete="CASCADE"),
-        UniqueConstraint(
-            "tenant_id", "membership_id", "app_id", name="uq_channel_access_policy_member_app"
-        ),
+        UniqueConstraint("tenant_id", "membership_id", "app_id", name="uq_channel_access_policy_member_app"),
         CheckConstraint(
             "max_ticket_ttl_seconds >= 60 AND max_ticket_ttl_seconds <= 900",
             name="ticket_ttl_bounds",

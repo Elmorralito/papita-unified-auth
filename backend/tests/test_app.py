@@ -77,4 +77,3 @@ def test_domain_errors_map_to_envelope(
     res = TestClient(app, raise_server_exceptions=False).get("/api/v1/fail")
     assert res.status_code == expected_status
     assert res.json()["error"]["error_code"] == expected_code
-
