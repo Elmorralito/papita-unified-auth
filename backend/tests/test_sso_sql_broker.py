@@ -41,6 +41,8 @@ def test_sql_broker_resolves_policy_fails_closed_and_isolates_audit(postgres_url
                     status="active",
                 )
             )
+            # No ORM relationship links the two, so inserts are not ordered by foreign key.
+            s.flush()
             s.add(models.ExternalIdentityModel(principal_id=principal_id, issuer=ISSUER, subject="sub-1"))
             s.add(
                 models.AppRegistrationModel(
@@ -74,6 +76,7 @@ def test_sql_broker_resolves_policy_fails_closed_and_isolates_audit(postgres_url
                     zone_ceiling=["public", "vpn"],
                 )
             )
+            s.flush()  # membership and subscription must exist before the policy that references them
             s.add(
                 models.ChannelAccessPolicyModel(
                     tenant_id=tenant_id,

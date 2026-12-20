@@ -53,7 +53,9 @@ def render_upgrade_sql() -> str:
 def migrate_fresh_database(engine: Engine) -> None:
     """Drop ``public``, apply every migration and grant the application role to the test user."""
     with engine.begin() as conn:
+        # A recreated schema grants nothing; without USAGE the app role cannot see any table in it.
         conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
+        conn.execute(text("GRANT USAGE ON SCHEMA public TO PUBLIC"))
         for stmt in render_upgrade_sql().split(";\n"):
             cleaned = "\n".join(
                 line for line in stmt.splitlines() if not line.strip().startswith("--")

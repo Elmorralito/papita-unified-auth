@@ -101,7 +101,9 @@ def test_postgres_rls_coverage_isolation_and_append_only(postgres_url: str) -> N
     engine = build_engine(postgres_url, application_name="pua-schema-test")
     try:
         with engine.begin() as conn:
+            # A recreated schema grants nothing; without USAGE the app role cannot see any table in it.
             conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
+            conn.execute(text("GRANT USAGE ON SCHEMA public TO PUBLIC"))
             for stmt in _render_sql(upgrade=True).split(";\n"):
                 cleaned = "\n".join(
                     line for line in stmt.splitlines() if not line.strip().startswith("--")
