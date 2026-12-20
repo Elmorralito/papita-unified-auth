@@ -147,7 +147,8 @@ def test_id_token_with_an_mfa_amr_claim_is_treated_as_mfa_verified() -> None:
 
 
 def test_id_token_without_amr_is_not_mfa_verified() -> None:
-    # Cognito omits ``amr`` unless a Pre Token Generation trigger adds it; this must fail closed.
+    # ``amr`` is computed by Cognito and may be absent (classic hosted UI, some federated sign-ins);
+    # a token without it must never count as MFA-verified.
     adapter = _adapter(lambda request: httpx.Response(500), _Verifier({}))
 
     assert adapter.verify_id_token("raw", nonce="n" * 32).mfa_verified is False
