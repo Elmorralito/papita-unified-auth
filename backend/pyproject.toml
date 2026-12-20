@@ -5,8 +5,9 @@ description = "Unified SSO broker, network-zone channel governor, and contract-d
 readme = "README.md"
 requires-python = ">=3.14,<4"
 dependencies = [
-    "papita-platform[fastapi,metrics,sqlalchemy,postgres,redis,auth,crypto] @ git+https://github.com/Elmorralito/papita-project-framework.git@v0.1.1#subdirectory=packages/python/papita-platform",
+    "papita-platform[fastapi,metrics,sqlalchemy,postgres,redis,auth,crypto] @ git+https://github.com/Elmorralito/papita-project-framework.git@v0.2.0#subdirectory=packages/python/papita-platform",
     "uvicorn>=0.32,<1",
+    "httpx>=0.28",
 ]
 
 [project.scripts]
@@ -16,7 +17,6 @@ papita-unified-auth = "papita_unified_auth.__main__:main"
 dev = [
     "pytest>=8.3",
     "pytest-cov>=6.0",
-    "httpx>=0.28",
     "ruff>=0.8",
     "mypy>=1.13",
     "interrogate>=1.7",
