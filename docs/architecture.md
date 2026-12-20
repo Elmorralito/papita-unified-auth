@@ -242,3 +242,14 @@ Deployed via `deploy/chart` depending on `papita-app-lib`:
 - **Default-Deny `NetworkPolicy` (`papita.networkpolicy.defaultDeny`):**
   - `api` allows ingress from `web`, `gateway`, `ingress`, and labeled onboarded-app namespaces (`papita.io/auth-client: "true"`) on port `8000` only; allows egress to `dns`, `database` (`misc-core-postgres`), `redis`, `https` (AWS Cognito OIDC/API), and labeled onboarded-app webhook Services.
   - **Hard Prerequisite Gate:** Cluster CNI must enforce `NetworkPolicy` (verified with a live cross-namespace deny probe before exposing a second public application).
+
+---
+
+## 8. Milestone M2 Implementation Notes (Broker)
+
+- **Route placement:** Browser SSO lives under `/api/v1/sso/*` and the JWKS under `/api/.well-known/jwks.json`. The machine routes `POST /internal/v1/sso/token` and `POST /internal/v1/channel/renew` are mounted **outside** the `/api` prefix, so no `/api` route (public or VPN) matches them.
+- **Machine credentials:** Applications present `Authorization: Bearer pua_…`. The framework requires a 2–6 letter prefix (`pua_`), and only the SHA-256 digest is stored in `app_registration.m2m_token_hash`.
+- **Idempotency:** `POST /internal/v1/channel/renew` and `POST /api/v1/sso/logout` require `Idempotency-Key`. `POST /internal/v1/sso/token` is exempt by design: the authorization code is single-use, so a replay returns `401` and cannot mint a second bundle.
+- **Cognito MFA evidence (caveat):** Cognito ID tokens omit `amr` unless a Pre Token Generation trigger adds it. Until that trigger exists, every sign-in reports `mfa_verified = false`, so zones with `require_mfa` (for example `vpn`) deny with `MFA_REQUIRED_FOR_ZONE`. This fails closed. The trigger is a prerequisite before `vpn` access can work.
+- **Optional broker:** Without the SSO settings the service still starts; the SSO routes answer `503` and the rest of the API is unaffected.
+- **Redis keys:** Login transactions, authorization codes and session ids appear only as digests in key names; values are never logged.

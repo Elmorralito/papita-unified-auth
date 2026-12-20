@@ -1,0 +1,148 @@
+"""Composition of the single sign-on services from settings and live connections.
+
+Returns ``None`` when the broker is not configured, so the SSO routes answer 503 instead of
+starting a flow that cannot finish.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from papita.auth.tokens import TokenService
+from papita.data import TenantSessionFactory
+from papita.redis import FailurePolicy, KeyBuilder, SlidingWindowRateLimiter
+from papita.redis.sessions import RedisSessionStore
+
+from papita_unified_auth.application.ports import BrokerRepositoryPort, BrokerSessionPort
+from papita_unified_auth.application.sso import (
+    CompleteCognitoCallback,
+    ExchangeSsoCode,
+    LogoutSso,
+    RenewChannelTicket,
+    SsoContext,
+    StartSsoAuthorize,
+)
+from papita_unified_auth.infrastructure.clock import SystemClock
+from papita_unified_auth.infrastructure.cognito import build_cognito_upstream
+from papita_unified_auth.infrastructure.redis_sso import (
+    RedisAuthzCodeStore,
+    RedisBrokerSessionStore,
+    RedisLoginTransactionStore,
+)
+from papita_unified_auth.infrastructure.sql_broker import SqlBrokerRepository
+from papita_unified_auth.infrastructure.tokens import PapitaTokenMint, build_token_service
+from papita_unified_auth.settings import AppSettings
+
+APP_NAME = "papita-unified-auth"
+_AUTHORIZE_LIMIT = (30, 60)
+_CALLBACK_LIMIT = (60, 60)
+_TOKEN_LIMIT = (120, 60)
+
+
+@dataclass(frozen=True, slots=True)
+class SsoServices:
+    """Everything the SSO routes need, built once at start-up."""
+
+    repository: BrokerRepositoryPort
+    sessions: BrokerSessionPort
+    tokens: TokenService
+    start: StartSsoAuthorize
+    complete: CompleteCognitoCallback
+    exchange: ExchangeSsoCode
+    renew: RenewChannelTicket
+    logout: LogoutSso
+    authorize_limiter: SlidingWindowRateLimiter
+    callback_limiter: SlidingWindowRateLimiter
+    token_limiter: SlidingWindowRateLimiter
+    session_cookie_max_age: int
+
+
+def build_sso_services(
+    settings: AppSettings,
+    *,
+    sessions: TenantSessionFactory,
+    redis_client: Any,
+) -> SsoServices | None:
+    """Assemble the SSO services, or ``None`` when the broker is not configured."""
+    if not settings.sso_configured:
+        return None
+    issuer = _require(settings.broker_issuer, "broker_issuer")
+    callback_url = _require(settings.broker_callback_url, "broker_callback_url")
+    region = _require(settings.cognito_region, "cognito_region")
+    user_pool_id = _require(settings.cognito_user_pool_id, "cognito_user_pool_id")
+    client_id = _require(settings.cognito_client_id, "cognito_client_id")
+    domain = _require(settings.cognito_domain, "cognito_domain")
+    channel_key = _require(settings.channel_private_key, "channel_private_key")
+    identity_key = _require(settings.app_identity_private_key, "app_identity_private_key")
+
+    keys = KeyBuilder(APP_NAME, settings.environment.value)
+    token_service = build_token_service(
+        issuer=issuer,
+        channel_private_key=channel_key.get_secret_value(),
+        app_identity_private_key=identity_key.get_secret_value(),
+    )
+    mint = PapitaTokenMint(token_service)
+    repository = SqlBrokerRepository(sessions)
+    upstream = build_cognito_upstream(
+        region=region,
+        user_pool_id=user_pool_id,
+        client_id=client_id,
+        domain=domain,
+        redirect_uri=callback_url,
+    )
+    transactions = RedisLoginTransactionStore(redis_client, keys)
+    codes = RedisAuthzCodeStore(redis_client, keys)
+    session_store = RedisSessionStore(
+        redis_client,
+        keys,
+        idle_timeout=settings.sso_session_idle_seconds,
+        absolute_timeout=settings.sso_session_absolute_seconds,
+    )
+    broker_sessions = RedisBrokerSessionStore(session_store)
+    context = SsoContext(repository=repository, clock=SystemClock(), tokens=mint)
+
+    return SsoServices(
+        repository=repository,
+        sessions=broker_sessions,
+        tokens=token_service,
+        start=StartSsoAuthorize(context=context, transactions=transactions, upstream=upstream),
+        complete=CompleteCognitoCallback(
+            context=context,
+            transactions=transactions,
+            upstream=upstream,
+            codes=codes,
+            sessions=broker_sessions,
+        ),
+        exchange=ExchangeSsoCode(context=context, codes=codes, sessions=broker_sessions),
+        renew=RenewChannelTicket(context=context, sessions=broker_sessions),
+        logout=LogoutSso(sessions=broker_sessions),
+        authorize_limiter=_limiter(redis_client, keys, "sso-authorize", _AUTHORIZE_LIMIT),
+        callback_limiter=_limiter(redis_client, keys, "sso-callback", _CALLBACK_LIMIT),
+        token_limiter=_limiter(redis_client, keys, "sso-token", _TOKEN_LIMIT),
+        session_cookie_max_age=settings.sso_session_idle_seconds,
+    )
+
+
+def _require[T](value: T | None, name: str) -> T:
+    """Return ``value`` or fail loudly; only reachable if ``sso_configured`` and this module disagree."""
+    if value is None:
+        raise ValueError(f"{name} is required when single sign-on is configured")
+    return value
+
+
+def _limiter(
+    redis_client: Any,
+    keys: KeyBuilder,
+    name: str,
+    limit: tuple[int, int],
+) -> SlidingWindowRateLimiter:
+    """Authentication endpoints fail closed when the limiter store is unreachable."""
+    return SlidingWindowRateLimiter(
+        redis_client,
+        keys,
+        limit=limit[0],
+        window_seconds=limit[1],
+        failure_policy=FailurePolicy.CLOSED,
+        name=name,
+    )

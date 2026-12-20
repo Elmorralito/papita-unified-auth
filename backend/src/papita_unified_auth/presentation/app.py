@@ -6,24 +6,35 @@ import redis
 from fastapi import FastAPI
 from papita.core import ErrorRegistry
 from papita.core.logging import configure_logging
-from papita.data import build_engine
+from papita.data import TenantSessionFactory, build_engine
 from papita.web import HealthRegistry, create_app
+from sqlalchemy.orm import sessionmaker
 
 from papita_unified_auth import __version__
 from papita_unified_auth.domain.errors import (
+    AppMismatchError,
+    AuthorizationCodeInvalidError,
     ChannelZoneDeniedError,
     CustomRolesDisabledError,
     DomainError,
+    IdentityNotProvisionedError,
     InvalidGrantScopeError,
+    M2MAuthenticationError,
     ManifestBreakingChangeError,
     ManifestValidationError,
     MembershipExpiredError,
     MfaRequiredForZoneError,
     PrincipalInactiveError,
+    SsoRequestInvalidError,
+    SsoSessionInvalidError,
     StaleSyncRevisionError,
+    UpstreamAuthenticationFailedError,
 )
 from papita_unified_auth.infrastructure import health as checks
+from papita_unified_auth.infrastructure.database import TENANCY
+from papita_unified_auth.infrastructure.wiring import build_sso_services
 from papita_unified_auth.presentation.routers import router
+from papita_unified_auth.presentation.sso_router import internal_router, public_router, wellknown_router
 from papita_unified_auth.settings import AppSettings, get_settings
 
 
@@ -84,6 +95,48 @@ def register_domain_errors(errors: ErrorRegistry) -> ErrorRegistry:
         code="STALE_SYNC_REVISION",
         message="The sync payload revision is older than the currently applied state.",
     )
+    errors.register(
+        SsoRequestInvalidError,
+        http_status=422,
+        code="SSO_REQUEST_INVALID",
+        message="The sign-in request is invalid.",
+    )
+    errors.register(
+        SsoSessionInvalidError,
+        http_status=401,
+        code="SSO_SESSION_INVALID",
+        message="Your session has ended. Sign in again.",
+    )
+    errors.register(
+        AuthorizationCodeInvalidError,
+        http_status=401,
+        code="AUTHORIZATION_CODE_INVALID",
+        message="The authorization code is invalid, expired or already used.",
+    )
+    errors.register(
+        UpstreamAuthenticationFailedError,
+        http_status=401,
+        code="UPSTREAM_AUTHENTICATION_FAILED",
+        message="The sign-in could not be completed.",
+    )
+    errors.register(
+        IdentityNotProvisionedError,
+        http_status=403,
+        code="IDENTITY_NOT_PROVISIONED",
+        message="This account is not enabled for any application.",
+    )
+    errors.register(
+        AppMismatchError,
+        http_status=403,
+        code="APP_MISMATCH",
+        message="The authorization code was not issued to this application.",
+    )
+    errors.register(
+        M2MAuthenticationError,
+        http_status=401,
+        code="M2M_AUTHENTICATION_FAILED",
+        message="The application credential is missing or invalid.",
+    )
     return errors
 
 
@@ -107,10 +160,18 @@ def build_app(settings: AppSettings | None = None) -> FastAPI:
     )
     health.add("redis", checks.redis_check(client))
 
-    return create_app(
+    sessions = TenantSessionFactory(sessionmaker(engine, expire_on_commit=False), TENANCY)
+    sso = build_sso_services(settings, sessions=sessions, redis_client=client)
+
+    app = create_app(
         settings,
-        routers=[router],
+        routers=[router, public_router, wellknown_router],
         health=health,
         error_registry=errors,
         version=__version__,
     )
+    # Machine-only routes sit outside the public ``/api`` prefix so the edge never forwards them.
+    app.include_router(internal_router)
+    # None when the broker is not configured; the SSO routes then answer 503.
+    app.state.sso = sso
+    return app

@@ -7,14 +7,14 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from papita_unified_auth.domain.zones import NetworkZone
+from papita_unified_auth.domain.zones import EffectiveZonePolicy, NetworkZone
 
 
 class Clock(Protocol):
     """Source of the current UTC time, injected so use cases stay deterministic."""
 
-    def now_iso(self) -> str:
-        """Current UTC time in ISO 8601."""
+    def now(self) -> datetime:
+        """Current timezone-aware UTC time."""
         ...
 
 
@@ -28,7 +28,7 @@ class ProvisionedIdentity:
 
 
 class IdentityDirectoryPort(Protocol):
-    """Upstream authentication directory lifecycle port (AWS Cognito in production)."""
+    """Upstream authentication directory lifecycle port (AWS Cognito admin API, Milestone M3)."""
 
     def invite_user(self, *, email: str, display_name: str) -> ProvisionedIdentity:
         """Create or resolve an invited user in the upstream authentication pool."""
@@ -44,54 +44,203 @@ class IdentityDirectoryPort(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class BrokerSessionRecord:
-    """Server-side SSO session stored in fail-closed Redis."""
+class UpstreamIdentity:
+    """A verified upstream identity reduced to what the broker needs."""
 
-    session_id: str
-    principal_id: UUID
+    issuer: str
+    subject: str
     mfa_verified: bool
-    authenticated_at: datetime
-    expires_at: datetime
 
 
-class BrokerSessionPort(Protocol):
-    """Fail-closed server-side session store for ``__Host-pua_sso``."""
+class UpstreamOidcPort(Protocol):
+    """Upstream OpenID Connect provider (AWS Cognito hosted UI) used for AuthN."""
 
-    def create(self, *, principal_id: UUID, mfa_verified: bool) -> BrokerSessionRecord:
-        """Mint and persist a new broker SSO session."""
+    def authorization_url(self, *, state: str, nonce: str, code_challenge: str) -> str:
+        """Authorize URL carrying the broker's own PKCE challenge, state and nonce."""
         ...
 
-    def get_active(self, session_id: str) -> BrokerSessionRecord | None:
-        """Load an active broker session, sliding idle timeout when valid."""
+    def exchange_code(self, *, code: str, code_verifier: str) -> str:
+        """Exchange an upstream authorization code for a raw ID token."""
         ...
 
-    def revoke_all_for_principal(self, principal_id: UUID) -> int:
-        """Immediately revoke every active broker session belonging to ``principal_id``."""
+    def verify_id_token(self, id_token: str, *, nonce: str) -> UpstreamIdentity:
+        """Verify an ID token against the provider's keys and the expected nonce."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class LoginTransaction:
+    """Server-side record of one in-flight login, keyed by the upstream ``state``."""
+
+    app_slug: str
+    tenant_id: UUID
+    client_redirect_uri: str
+    client_state: str
+    client_code_challenge: str
+    zone: NetworkZone
+    upstream_nonce: str
+    upstream_code_verifier: str
+
+
+class LoginTransactionStorePort(Protocol):
+    """Single-use, short-lived login transactions."""
+
+    def issue(self, transaction: LoginTransaction) -> str:
+        """Persist ``transaction`` and return the opaque server-side state."""
+        ...
+
+    def consume(self, state: str) -> LoginTransaction | None:
+        """Atomically read and delete the transaction for ``state``; ``None`` if absent."""
         ...
 
 
 @dataclass(frozen=True, slots=True)
 class IssuedAuthzCode:
-    """Single-use OIDC authorization code record bound to PKCE S256 and zone."""
+    """Single-use broker authorization code bound to PKCE S256, the app and the verified zone."""
 
     principal_id: UUID
     broker_session_id: str
     app_slug: str
-    tenant_id: UUID | None
-    redirect_uri: str
+    tenant_id: UUID
     code_challenge_s256: str
-    nonce: str | None
     verified_zone: NetworkZone
     mfa_verified: bool
 
 
 class AuthzCodeStorePort(Protocol):
-    """Atomic single-use authorization code store (60-second TTL, ``GETDEL``)."""
+    """Atomic single-use authorization code store."""
 
     def issue(self, record: IssuedAuthzCode) -> str:
-        """Persist ``record`` for 60 seconds and return the opaque code."""
+        """Persist ``record`` for a short TTL and return the opaque code."""
         ...
 
     def consume_once(self, code: str) -> IssuedAuthzCode | None:
         """Atomically read and delete ``code``, returning ``None`` if absent or replayed."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class BrokerSessionRecord:
+    """Live broker SSO session as seen by the use cases (the id is never logged)."""
+
+    session_id: str
+    principal_id: UUID
+    tenant_id: UUID
+    mfa_verified: bool
+
+
+class BrokerSessionPort(Protocol):
+    """Fail-closed server-side session store behind ``__Host-pua_sso``."""
+
+    def create(self, *, principal_id: UUID, tenant_id: UUID, mfa_verified: bool) -> str:
+        """Start a session and return its id."""
+        ...
+
+    def get_active(self, session_id: str) -> BrokerSessionRecord | None:
+        """Validate a session, sliding its idle timeout; ``None`` when absent or expired."""
+        ...
+
+    def revoke(self, session_id: str) -> bool:
+        """End one session; ``True`` when it existed."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class RegisteredAppView:
+    """Registered application as needed by the broker."""
+
+    app_id: UUID
+    slug: str
+    active: bool
+    allowed_zones: frozenset[NetworkZone]
+    require_mfa_zones: frozenset[NetworkZone]
+    callback_uris: frozenset[str]
+
+
+@dataclass(frozen=True, slots=True)
+class TenantView:
+    """Tenant lookup result."""
+
+    tenant_id: UUID
+    active: bool
+
+
+@dataclass(frozen=True, slots=True)
+class PrincipalView:
+    """Principal linked to an upstream identity."""
+
+    principal_id: UUID
+    active: bool
+
+
+class BrokerRepositoryPort(Protocol):
+    """Read and audit access the broker needs before and during a tenant session."""
+
+    def get_app_by_slug(self, slug: str) -> RegisteredAppView | None:
+        """Registered application with ``slug``, if any."""
+        ...
+
+    def get_app_by_m2m_hash(self, token_hash: str) -> RegisteredAppView | None:
+        """Application whose machine credential hashes to ``token_hash``."""
+        ...
+
+    def get_tenant_by_slug(self, slug: str) -> TenantView | None:
+        """Tenant with ``slug``, if any."""
+        ...
+
+    def find_principal_by_identity(self, issuer: str, subject: str) -> PrincipalView | None:
+        """Principal linked to the upstream ``(issuer, subject)`` pair."""
+        ...
+
+    def load_policy(
+        self, *, tenant_id: UUID, principal_id: UUID, app: RegisteredAppView
+    ) -> EffectiveZonePolicy:
+        """Three-layer zone policy inputs for the principal in the tenant for the app.
+
+        Missing membership, subscription or channel policy rows yield an inactive or empty
+        policy, which denies access (fail closed).
+        """
+        ...
+
+    def record_audit(  # noqa: PLR0913 - keyword-only port mirroring the stored record fields
+        self,
+        *,
+        tenant_id: UUID,
+        principal_id: UUID | None,
+        action: str,
+        target_type: str,
+        target_id: str,
+        zone: NetworkZone | None,
+    ) -> None:
+        """Append one audit event inside the tenant's scope."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class SignedToken:
+    """A signed token and its lifetime in seconds."""
+
+    token: str
+    expires_in: int
+
+
+class TokenMintPort(Protocol):
+    """Signs the broker's ES256 tokens."""
+
+    def app_identity(self, *, principal_id: UUID, app_slug: str, tenant_id: UUID) -> SignedToken:
+        """Short-lived identity token for the application BFF."""
+        ...
+
+    def channel_ticket(  # noqa: PLR0913 - keyword-only port mirroring the stored record fields
+        self,
+        *,
+        principal_id: UUID,
+        app_slug: str,
+        tenant_id: UUID,
+        zone: NetworkZone,
+        ttl_seconds: int,
+        mfa_verified: bool,
+        session_digest: str,
+    ) -> SignedToken:
+        """Zone-bound channel ticket verified at the edge without a network hop."""
         ...

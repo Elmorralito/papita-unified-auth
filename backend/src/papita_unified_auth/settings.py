@@ -22,6 +22,35 @@ class AppSettings(PlatformSettings):
     redis_url: SecretStr
     session_secret: SecretStr
 
+    # Single sign-on. Everything below stays unset until the broker is configured; the SSO
+    # routes then answer 503 instead of starting a flow they cannot complete.
+    broker_issuer: str | None = Field(default=None, description="https issuer claim of broker tokens")
+    broker_callback_url: str | None = Field(default=None, description="https Cognito callback on this host")
+    cognito_region: str | None = None
+    cognito_user_pool_id: str | None = None
+    cognito_client_id: str | None = None
+    cognito_domain: str | None = Field(default=None, description="Hosted UI domain, without scheme")
+    channel_private_key: SecretStr | None = Field(default=None, repr=False)
+    app_identity_private_key: SecretStr | None = Field(default=None, repr=False)
+    sso_session_idle_seconds: int = Field(default=3600, ge=300, le=86400)
+    sso_session_absolute_seconds: int = Field(default=28800, ge=3600, le=604800)
+
+    @property
+    def sso_configured(self) -> bool:
+        """True when every value the single sign-on flow needs is present."""
+        return all(
+            (
+                self.broker_issuer,
+                self.broker_callback_url,
+                self.cognito_region,
+                self.cognito_user_pool_id,
+                self.cognito_client_id,
+                self.cognito_domain,
+                self.channel_private_key,
+                self.app_identity_private_key,
+            )
+        )
+
     @field_validator("session_secret")
     @classmethod
     def _session_secret(cls, value: SecretStr) -> SecretStr:

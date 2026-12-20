@@ -45,7 +45,7 @@ Deliver the Slow-Path SSO broker and Fast-Path edge ticket minting:
 
 Deliver the zero-hardcoded-role governance core:
 
-1. M2M endpoints (`POST /internal/v1/manifests`, `POST /internal/v1/scopes/sync`, `GET .../grants-snapshot`) authenticated with `pua_m2m_` SHA-256 hashed tokens (`AuthMethod.SERVICE`).
+1. M2M endpoints (`POST /internal/v1/manifests`, `POST /internal/v1/scopes/sync`, `GET .../grants-snapshot`) authenticated with `pua_`-prefixed SHA-256 hashed tokens (`AuthMethod.SERVICE`).
 2. Breaking-change detector on `PublishAppManifest` (blocks removing roles/scopes referenced by active grants unless `role_migrations` maps them).
 3. Governance use cases & `/api/v1/admin/*` endpoints (`vpn`/`lan` locked): invites, channel policies, custom roles, scoped grants, and audit log queries.
 4. `OutboxWriter` + `OutboxRelay` worker (`HttpGrantSyncPublisher`) with monotonic `sync_revision` per `(tenant_id, app_id)`.

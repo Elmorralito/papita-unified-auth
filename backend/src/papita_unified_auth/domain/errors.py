@@ -41,3 +41,31 @@ class InvalidGrantScopeError(DomainError):
 
 class StaleSyncRevisionError(DomainError):
     """Raised when an incoming sync revision is older than or equal to the applied revision."""
+
+
+class SsoRequestInvalidError(DomainError):
+    """Raised when a single sign-on request names an unknown, inactive or unregistered party or parameter."""
+
+
+class SsoSessionInvalidError(DomainError):
+    """Raised when a broker SSO session is absent, expired, revoked or belongs to another tenant."""
+
+
+class AuthorizationCodeInvalidError(DomainError):
+    """Raised when an authorization code is unknown, already used, expired or fails PKCE."""
+
+
+class UpstreamAuthenticationFailedError(DomainError):
+    """Raised when the upstream identity provider's response fails verification."""
+
+
+class IdentityNotProvisionedError(DomainError):
+    """Raised when a verified upstream identity has no linked principal in the registry."""
+
+
+class AppMismatchError(DomainError):
+    """Raised when a caller acts on an application other than the one it authenticated as."""
+
+
+class M2MAuthenticationError(DomainError):
+    """Raised when a machine-to-machine application credential is missing, unknown or disabled."""
