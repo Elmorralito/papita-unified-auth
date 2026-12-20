@@ -1,0 +1,73 @@
+"""Pure domain layer: entities, zone policies, manifest governance rules and domain errors."""
+
+from papita_unified_auth.domain.entities import (
+    AppStatus,
+    MembershipKind,
+    MembershipStatus,
+    PrincipalStatus,
+    RoleSource,
+    ScopeNode,
+    SyncRevision,
+    TenantStatus,
+)
+from papita_unified_auth.domain.errors import (
+    ChannelZoneDeniedError,
+    CustomRolesDisabledError,
+    DomainError,
+    InvalidGrantScopeError,
+    ManifestBreakingChangeError,
+    ManifestValidationError,
+    MembershipExpiredError,
+    MfaRequiredForZoneError,
+    PrincipalInactiveError,
+    StaleSyncRevisionError,
+)
+from papita_unified_auth.domain.governance import (
+    ManifestRolePolicy,
+    RoleRuleSpec,
+    validate_custom_role_definition,
+    validate_role_grant_target,
+)
+from papita_unified_auth.domain.zones import (
+    ADMIN_WORKBENCH_ZONES,
+    MAX_CHANNEL_TICKET_TTL_SECONDS,
+    MIN_CHANNEL_TICKET_TTL_SECONDS,
+    VALID_ZONES,
+    EffectiveZonePolicy,
+    NetworkZone,
+    parse_zone,
+    parse_zone_set,
+)
+
+__all__ = [
+    "ADMIN_WORKBENCH_ZONES",
+    "MAX_CHANNEL_TICKET_TTL_SECONDS",
+    "MIN_CHANNEL_TICKET_TTL_SECONDS",
+    "VALID_ZONES",
+    "AppStatus",
+    "ChannelZoneDeniedError",
+    "CustomRolesDisabledError",
+    "DomainError",
+    "EffectiveZonePolicy",
+    "InvalidGrantScopeError",
+    "ManifestBreakingChangeError",
+    "ManifestRolePolicy",
+    "ManifestValidationError",
+    "MembershipExpiredError",
+    "MembershipKind",
+    "MembershipStatus",
+    "MfaRequiredForZoneError",
+    "NetworkZone",
+    "PrincipalInactiveError",
+    "PrincipalStatus",
+    "RoleRuleSpec",
+    "RoleSource",
+    "ScopeNode",
+    "StaleSyncRevisionError",
+    "SyncRevision",
+    "TenantStatus",
+    "parse_zone",
+    "parse_zone_set",
+    "validate_custom_role_definition",
+    "validate_role_grant_target",
+]

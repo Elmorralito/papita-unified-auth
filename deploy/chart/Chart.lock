@@ -1,0 +1,6 @@
+dependencies:
+- name: papita-app-lib
+  repository: file://vendor/papita-app-lib
+  version: 0.1.1
+digest: sha256:c5c9560f2c2b706874a43664c6c1038954e830b5a392396d4ff28ce051035dee
+generated: "2026-12-19T13:30:26.243035-05:00"

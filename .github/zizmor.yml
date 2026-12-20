@@ -1,0 +1,8 @@
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # The framework's reusable workflows are pinned to a full 64-character object id
+        # (a ref pin), which the blanket hash-pin policy below does not recognise.
+        Elmorralito/papita-project-framework/*: ref-pin
+        "*": hash-pin

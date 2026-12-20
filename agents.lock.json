@@ -1,0 +1,215 @@
+{
+  "schema": 1,
+  "papita_version": "0.1.0",
+  "harnesses": [
+    "cursor",
+    "claude"
+  ],
+  "stack": [
+    "python",
+    "migrations",
+    "testing",
+    "helm",
+    "web-next"
+  ],
+  "components": [
+    "core",
+    "web",
+    "data",
+    "testing",
+    "cli",
+    "release",
+    "ci",
+    "web-core",
+    "next-bff",
+    "ui",
+    "design",
+    "helm"
+  ],
+  "files": [
+    {
+      "path": ".claude/agents/papita-guardrail-check.md",
+      "sha256": "5531013c8d53521653a638fbf7671e9f960c10cf54f2d3b1b8596834dafa0d88"
+    },
+    {
+      "path": ".claude/agents/papita-reviewer.md",
+      "sha256": "c0d79cf4bb21c1abfc8fbf7940c73891bc5e0f97ec6f523f1fb9ef99ccba4e0a"
+    },
+    {
+      "path": ".cursor/CLAUDE.md",
+      "sha256": "a99d3d3529f950dd4c6894c4143ffa55a58411a3e980e79b1a80f2f52e00f6ad"
+    },
+    {
+      "path": ".cursor/agents/papita-guardrail-check.md",
+      "sha256": "9d8abc0a80a1ffc46f0c3dcc3d604b20c3de46237f60c403391586bac281136c"
+    },
+    {
+      "path": ".cursor/agents/papita-reviewer.md",
+      "sha256": "6fba0fecaf53219b68b3ed0487adad409b26e2f67d4f1c20983ec553aded98f4"
+    },
+    {
+      "path": ".cursor/hooks/papita_hooks.py",
+      "sha256": "518571b6d281255bad17a71d751d410e4339677bf1c6eeca6d40e671d021f7a7"
+    },
+    {
+      "path": ".cursor/rules/papita/components/ci.mdc",
+      "sha256": "39099af04ef9acecdceb1f24b33f149d1e0ce0658035afe7c2e1c2ae884bd5eb"
+    },
+    {
+      "path": ".cursor/rules/papita/components/cli.mdc",
+      "sha256": "ebee538c4a0f061ae3078941a3ef541928853a1a46717c68380039cfa2912cfc"
+    },
+    {
+      "path": ".cursor/rules/papita/components/core.mdc",
+      "sha256": "9c498db27df242e409e042ed6e38c608f6789bf2602c8063edc09513e9304c75"
+    },
+    {
+      "path": ".cursor/rules/papita/components/data.mdc",
+      "sha256": "ecb250be1ec34dbac5e9ba38bc74d82966b6dcca54c3acc8230de6eafda3f41c"
+    },
+    {
+      "path": ".cursor/rules/papita/components/design.mdc",
+      "sha256": "314b90f0122ea336c1b476494243df7c5fc926f65497bd9fbd3375f8a070bd6a"
+    },
+    {
+      "path": ".cursor/rules/papita/components/helm.mdc",
+      "sha256": "c8db6c16462cda5b5cc93585a6d34efd699119466e4528ee935aae55869e3758"
+    },
+    {
+      "path": ".cursor/rules/papita/components/next-bff.mdc",
+      "sha256": "f1b96ce7d25d18169d36b78241292e26c6bcd0ff3b81d19a3d2726a09efb6048"
+    },
+    {
+      "path": ".cursor/rules/papita/components/release.mdc",
+      "sha256": "d0eb50ec3b63301e9982c24c40022577d494c483a7e38cae2d58cac128bd9acd"
+    },
+    {
+      "path": ".cursor/rules/papita/components/testing.mdc",
+      "sha256": "fac4d896cc1dcc082136b3b5d6d0fbc22df331b4e870a1539b7cb5ae9069b727"
+    },
+    {
+      "path": ".cursor/rules/papita/components/ui.mdc",
+      "sha256": "1e20107b39dec1cbd93206a4719f773a2c0a1c9c0cbd4fa5946f44a5ddfeec45"
+    },
+    {
+      "path": ".cursor/rules/papita/components/web-core.mdc",
+      "sha256": "125a6c3a78ec6f2086e516e5b908d79bb12a46dcac8d4616b917b200c209b0ab"
+    },
+    {
+      "path": ".cursor/rules/papita/components/web.mdc",
+      "sha256": "683dbec3060cec26491f96d8bb81a9691f918222d7362008d46ca89259ab2562"
+    },
+    {
+      "path": ".cursor/rules/papita/core/adapters.mdc",
+      "sha256": "2a94150ba498ca32d4fa71358173ab88c981847428a9d8f5177a030732968d76"
+    },
+    {
+      "path": ".cursor/rules/papita/core/architecture.mdc",
+      "sha256": "ec95ed23f0c378af609219368821ba4319ba6a03702984142d2e6fd89c458f13"
+    },
+    {
+      "path": ".cursor/rules/papita/core/conventions.mdc",
+      "sha256": "fea83cf521a774a7e1659b870a510e65f647d1eff972a4f3c79b03bdf562f719"
+    },
+    {
+      "path": ".cursor/rules/papita/core/guardrails.mdc",
+      "sha256": "a10490deba2b05ecca2d5d19d9ca84db4bd909dcb121f5458ba0138131dc600d"
+    },
+    {
+      "path": ".cursor/rules/papita/core/secrets-hygiene.mdc",
+      "sha256": "4d78c0f0b676c536474b026a97f9cd87f0fe1c8a9aa968ba00d1c0869e26ab33"
+    },
+    {
+      "path": ".cursor/rules/papita/stack/helm.mdc",
+      "sha256": "42d2250303c0b6eed60d80772a5af323f8cb15145542bb492f32d55abe17bb56"
+    },
+    {
+      "path": ".cursor/rules/papita/stack/migrations.mdc",
+      "sha256": "755a3d8a03faeb956577e1fc61933af6008912b4606282e4173f02935a39ec70"
+    },
+    {
+      "path": ".cursor/rules/papita/stack/python.mdc",
+      "sha256": "228c80c9deea74487c768d7c4819c7169c80672977ee6117d3918d4d0fb9b23d"
+    },
+    {
+      "path": ".cursor/rules/papita/stack/testing.mdc",
+      "sha256": "1f9ad066b6649b18742d9d5b46f772f9035cb3f00d0f48827ac4b4e2de8687ff"
+    },
+    {
+      "path": ".cursor/rules/papita/stack/web-next.mdc",
+      "sha256": "6d07b10bcf956c300fda0fb932b2318db414ef79cffdfbe950de51d0045976fd"
+    },
+    {
+      "path": ".cursor/skills/create-issue/SKILL.md",
+      "sha256": "1b573b5ff4c8a853a7f5abfd7efea01a64247749662894b4d26ace8b981b39ad"
+    },
+    {
+      "path": ".cursor/skills/guarded-deploy/SKILL.md",
+      "sha256": "88010070122100efbda12f672eb7315c048ad69e0417a21d7cb824a7bafe6e92"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/SKILL.md",
+      "sha256": "380ba468ad5b69841da46bf7f398743625e456429c0f3944e6a693237bcc7feb"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/ci.md",
+      "sha256": "df536075690b9dd9d1115fbd6a57d748ec2c33b7ba241640bd1e0049df53efec"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/cli.md",
+      "sha256": "7497725089479b780218d0df17a12439d72bb3bf8289ea42a7359579a17f3fff"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/core.md",
+      "sha256": "4002c55a021680d85a329adb6958d026d71219984f49bc909e0caba651c8ed0b"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/data.md",
+      "sha256": "1f88c757fb276c8b9010e4a5db47a446f678798c62f5627032fb506245c97854"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/design.md",
+      "sha256": "63582283779cf1d530334535b79095880fb0ab18629f09773ca3264fbed09ebe"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/helm.md",
+      "sha256": "f3dd50a68bd41b71d2977a859de5a62e028039fb4bfe53f26f77424e3f8460aa"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/next-bff.md",
+      "sha256": "f6060e48648848ec8deeb3231904c2ecd3be863ede7341d1915e09677e889c4e"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/release.md",
+      "sha256": "c933eca136df526133910a532f19488799e2923b9fdaaa176b40cb12af8f3934"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/testing.md",
+      "sha256": "93a67acbdf5e80864a886d12e818311204963fd7977072464f84b1d30d7e2722"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/ui.md",
+      "sha256": "fbaf137dcd775f30a4fe431dd268ebb02d2a46a07669e02e3bb8e68aed31b61b"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/web-core.md",
+      "sha256": "77ba26a96ea9c92c9285a548c3fba03268b74115ecf162393690bcb19b0ab3dc"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/web.md",
+      "sha256": "89f9b2c518dbc44415e9cd24ff110580354e1e0d1c0102e25d0a8c4eb3f4fa4d"
+    },
+    {
+      "path": ".cursor/skills/plan-issue/SKILL.md",
+      "sha256": "3e8c252d0ca33fcb5935a621e10c7adaf5713428d3188d70319b110459d3f73a"
+    },
+    {
+      "path": ".cursor/skills/pr-description/SKILL.md",
+      "sha256": "d6ec310d171390fc599d3afcd74c3fdb4b9826e6e46b49b98e197240ab12e0e6"
+    },
+    {
+      "path": ".cursor/skills/ui-heuristics/SKILL.md",
+      "sha256": "45a42861fa45a1ceeaa3af05c8e5f97b11131228620eb0329461f588abb585ec"
+    }
+  ]
+}

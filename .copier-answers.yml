@@ -1,0 +1,19 @@
+# Written by Copier; change answers with `copier update`, not by hand.
+_commit: v0.1.1
+_src_path: gh:Elmorralito/papita-project-framework
+client_id: papita-unified-auth
+description: Unified SSO broker, network-zone channel governor, and contract-driven
+    authorization hub
+env_prefix: PUA_
+framework_commit: ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d
+framework_version: 0.1.1
+frontend_profile: next-bff
+owner: Elmorralito
+package_name: papita_unified_auth
+project_name: Papita Unified Auth
+project_slug: papita-unified-auth
+python_version: '3.14'
+strictness: strict
+tenancy: multi
+use_postgres: true
+use_redis: true

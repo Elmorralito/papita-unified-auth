@@ -1,0 +1,68 @@
+[project]
+name = "papita-unified-auth-backend"
+version = "0.1.0"
+description = "Unified SSO broker, network-zone channel governor, and contract-driven authorization hub"
+readme = "README.md"
+requires-python = ">=3.14,<4"
+dependencies = [
+    "papita-platform[fastapi,metrics,sqlalchemy,postgres,redis,auth,crypto] @ git+https://github.com/Elmorralito/papita-project-framework.git@v0.2.0#subdirectory=packages/python/papita-platform",
+    "uvicorn>=0.32,<1",
+    "httpx>=0.28",
+]
+
+[project.scripts]
+papita-unified-auth = "papita_unified_auth.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "interrogate>=1.7",
+]
+
+[tool.poetry]
+packages = [{ include = "papita_unified_auth", from = "src" }]
+
+[build-system]
+requires = ["poetry-core>=2.0,<3"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PL"]
+ignore = ["PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004"]
+
+[tool.mypy]
+strict = true
+python_version = "3.14"
+mypy_path = "src"
+packages = ["papita_unified_auth"]
+
+[tool.interrogate]
+fail-under = 90
+ignore-init-method = true
+ignore-nested-functions = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+markers = [
+    "postgres: needs a real PostgreSQL (Testcontainers or PAPITA_TEST_DATABASE_URL)",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["papita_unified_auth"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 80

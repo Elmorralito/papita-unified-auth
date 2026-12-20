@@ -1,0 +1,19 @@
+# Pre-production overlay: -f values.yaml -f values.preprod.yaml -f values.preprod.image.yaml
+environment: preprod
+
+hooks:
+  style: argocd
+
+components:
+  api:
+    config:
+      PUA_ENVIRONMENT: preprod
+      PUA_ALLOWED_HOSTS: '["papita-unified-auth-preprod.example.internal"]'
+
+externalSecrets:
+  secrets:
+    app-runtime:
+      remoteKey: /<org>/<cluster>/papita-unified-auth/preprod/runtime
+
+ingress:
+  host: papita-unified-auth-preprod.example.internal
