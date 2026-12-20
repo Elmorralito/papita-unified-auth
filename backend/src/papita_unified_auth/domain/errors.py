@@ -69,3 +69,27 @@ class AppMismatchError(DomainError):
 
 class M2MAuthenticationError(DomainError):
     """Raised when a machine-to-machine application credential is missing, unknown or disabled."""
+
+
+class ScopeParentMissingError(DomainError):
+    """Raised when a scope event names a parent the hub has not received (or that is inactive) yet."""
+
+
+class NotSubscribedError(DomainError):
+    """Raised when a tenant has not enabled the application the request targets."""
+
+
+class ManifestUnavailableError(DomainError):
+    """Raised when an application has no published manifest, so no scope, role or grant can be validated."""
+
+
+class UnknownRoleError(DomainError):
+    """Raised when a grant names a role the active manifest or the tenant's custom roles do not define."""
+
+
+class InvalidGrantExpiryError(DomainError):
+    """Raised when a grant expiry is past, missing for an external member, or beyond the membership."""
+
+
+class RegistryEntityNotFoundError(DomainError):
+    """Raised when an addressed membership, grant, scope or role does not exist in the tenant."""

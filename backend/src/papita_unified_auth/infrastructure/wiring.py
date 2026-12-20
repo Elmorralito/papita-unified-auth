@@ -15,6 +15,17 @@ from papita.redis import FailurePolicy, KeyBuilder, SlidingWindowRateLimiter
 from papita.redis.sessions import RedisSessionStore
 
 from papita_unified_auth.application.ports import BrokerRepositoryPort, BrokerSessionPort
+from papita_unified_auth.application.registry import (
+    DeactivateCustomRole,
+    DefineCustomRole,
+    GetGrantsSnapshot,
+    GrantRole,
+    PublishAppManifest,
+    RegistryContext,
+    RevokeGrant,
+    SyncScopeInstances,
+)
+from papita_unified_auth.application.registry_ports import AdminDirectoryPort
 from papita_unified_auth.application.sso import (
     CompleteCognitoCallback,
     ExchangeSsoCode,
@@ -31,6 +42,11 @@ from papita_unified_auth.infrastructure.redis_sso import (
     RedisLoginTransactionStore,
 )
 from papita_unified_auth.infrastructure.sql_broker import SqlBrokerRepository
+from papita_unified_auth.infrastructure.sql_registry import (
+    SqlAdminDirectory,
+    SqlManifestStore,
+    SqlRegistryStore,
+)
 from papita_unified_auth.infrastructure.tokens import PapitaTokenMint, build_token_service
 from papita_unified_auth.settings import AppSettings
 
@@ -38,6 +54,7 @@ APP_NAME = "papita-unified-auth"
 _AUTHORIZE_LIMIT = (30, 60)
 _CALLBACK_LIMIT = (60, 60)
 _TOKEN_LIMIT = (120, 60)
+_REGISTRY_LIMIT = (120, 60)
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,4 +162,44 @@ def _limiter(
         window_seconds=limit[1],
         failure_policy=FailurePolicy.CLOSED,
         name=name,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RegistryServices:
+    """Manifest registry, scope sync and grant governance; needs only the database and Redis."""
+
+    repository: BrokerRepositoryPort
+    admins: AdminDirectoryPort
+    publish: PublishAppManifest
+    sync_scopes: SyncScopeInstances
+    snapshot: GetGrantsSnapshot
+    grant: GrantRole
+    revoke: RevokeGrant
+    define_role: DefineCustomRole
+    deactivate_role: DeactivateCustomRole
+    machine_limiter: SlidingWindowRateLimiter
+
+
+def build_registry_services(
+    settings: AppSettings, *, sessions: TenantSessionFactory, redis_client: Any
+) -> RegistryServices:
+    """Assemble the registry services; independent of the single sign-on configuration."""
+    keys = KeyBuilder(APP_NAME, settings.environment.value)
+    context = RegistryContext(
+        manifests=SqlManifestStore(sessions),
+        registry=SqlRegistryStore(sessions),
+        clock=SystemClock(),
+    )
+    return RegistryServices(
+        repository=SqlBrokerRepository(sessions),
+        admins=SqlAdminDirectory(sessions),
+        publish=PublishAppManifest(context=context),
+        sync_scopes=SyncScopeInstances(context=context),
+        snapshot=GetGrantsSnapshot(context=context),
+        grant=GrantRole(context=context),
+        revoke=RevokeGrant(context=context),
+        define_role=DefineCustomRole(context=context),
+        deactivate_role=DeactivateCustomRole(context=context),
+        machine_limiter=_limiter(redis_client, keys, "registry-machine", _REGISTRY_LIMIT),
     )

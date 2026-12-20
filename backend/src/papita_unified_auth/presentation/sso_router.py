@@ -16,18 +16,20 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import RedirectResponse
-from papita.auth import api_tokens
 from papita.core.errors import ServiceUnavailableError
 from papita.redis import raise_if_limited
 from papita.web import AccessZone, IdempotencyKey, client_ip
 from pydantic import BaseModel, ConfigDict, Field
 
 from papita_unified_auth.application.ports import RegisteredAppView
-from papita_unified_auth.domain.errors import M2MAuthenticationError, UpstreamAuthenticationFailedError
+from papita_unified_auth.domain.errors import UpstreamAuthenticationFailedError
 from papita_unified_auth.infrastructure.wiring import SsoServices
+from papita_unified_auth.presentation.machine_auth import (
+    M2M_CREDENTIAL_PREFIX,  # noqa: F401
+    authenticate_machine,
+)
 
 SESSION_COOKIE = "__Host-pua_sso"
-M2M_CREDENTIAL_PREFIX = "pua_"
 _NO_STORE = "no-store"
 _SLUG_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
 _OPAQUE_ID_PATTERN = r"^[A-Za-z0-9_-]+$"
@@ -54,21 +56,10 @@ def authenticate_app(
     ip: ClientIpDep,
     authorization: Annotated[str | None, Header()] = None,
 ) -> RegisteredAppView:
-    """Resolve the calling application from its bearer machine credential.
-
-    Raises:
-        M2MAuthenticationError: the header is missing, malformed or matches no active application.
-    """
-    raise_if_limited(sso.token_limiter.hit(ip or "unknown"))
-    if authorization is None or not authorization.startswith("Bearer "):
-        raise M2MAuthenticationError("a bearer machine credential is required")
-    presented = authorization.removeprefix("Bearer ").strip()
-    if not api_tokens.looks_like_token(presented, M2M_CREDENTIAL_PREFIX):
-        raise M2MAuthenticationError("the machine credential is malformed")
-    app = sso.repository.get_app_by_m2m_hash(api_tokens.hash_token(presented))
-    if app is None or not app.active:
-        raise M2MAuthenticationError("the machine credential is not recognised")
-    return app
+    """Resolve the calling application from its bearer machine credential."""
+    return authenticate_machine(
+        repository=sso.repository, limiter=sso.token_limiter, client_ip=ip, authorization=authorization
+    )
 
 
 AppDep = Annotated[RegisteredAppView, Depends(authenticate_app)]

@@ -18,21 +18,29 @@ from papita_unified_auth.domain.errors import (
     CustomRolesDisabledError,
     DomainError,
     IdentityNotProvisionedError,
+    InvalidGrantExpiryError,
     InvalidGrantScopeError,
     M2MAuthenticationError,
     ManifestBreakingChangeError,
+    ManifestUnavailableError,
     ManifestValidationError,
     MembershipExpiredError,
     MfaRequiredForZoneError,
+    NotSubscribedError,
     PrincipalInactiveError,
+    RegistryEntityNotFoundError,
+    ScopeParentMissingError,
     SsoRequestInvalidError,
     SsoSessionInvalidError,
     StaleSyncRevisionError,
+    UnknownRoleError,
     UpstreamAuthenticationFailedError,
 )
 from papita_unified_auth.infrastructure import health as checks
 from papita_unified_auth.infrastructure.database import TENANCY
-from papita_unified_auth.infrastructure.wiring import build_sso_services
+from papita_unified_auth.infrastructure.wiring import build_registry_services, build_sso_services
+from papita_unified_auth.presentation.registry_router import admin_router
+from papita_unified_auth.presentation.registry_router import internal_router as registry_internal_router
 from papita_unified_auth.presentation.routers import router
 from papita_unified_auth.presentation.sso_router import internal_router, public_router, wellknown_router
 from papita_unified_auth.settings import AppSettings, get_settings
@@ -137,6 +145,42 @@ def register_domain_errors(errors: ErrorRegistry) -> ErrorRegistry:
         code="M2M_AUTHENTICATION_FAILED",
         message="The application credential is missing or invalid.",
     )
+    errors.register(
+        NotSubscribedError,
+        http_status=409,
+        code="APP_NOT_SUBSCRIBED",
+        message="The tenant is not subscribed to this application.",
+    )
+    errors.register(
+        ManifestUnavailableError,
+        http_status=409,
+        code="MANIFEST_UNAVAILABLE",
+        message="The application has not published an access manifest.",
+    )
+    errors.register(
+        ScopeParentMissingError,
+        http_status=409,
+        code="SCOPE_PARENT_MISSING",
+        message="The parent scope has not been synchronised yet; retry after it.",
+    )
+    errors.register(
+        UnknownRoleError,
+        http_status=422,
+        code="UNKNOWN_ROLE",
+        message="The role is not defined for this application.",
+    )
+    errors.register(
+        InvalidGrantExpiryError,
+        http_status=422,
+        code="INVALID_GRANT_EXPIRY",
+        message="The grant expiry is missing, in the past or outlasts the membership.",
+    )
+    errors.register(
+        RegistryEntityNotFoundError,
+        http_status=404,
+        code="NOT_FOUND",
+        message="The requested resource does not exist.",
+    )
     return errors
 
 
@@ -162,16 +206,19 @@ def build_app(settings: AppSettings | None = None) -> FastAPI:
 
     sessions = TenantSessionFactory(sessionmaker(engine, expire_on_commit=False), TENANCY)
     sso = build_sso_services(settings, sessions=sessions, redis_client=client)
+    registry = build_registry_services(settings, sessions=sessions, redis_client=client)
 
     app = create_app(
         settings,
-        routers=[router, public_router, wellknown_router],
+        routers=[router, public_router, wellknown_router, admin_router],
         health=health,
         error_registry=errors,
         version=__version__,
     )
     # Machine-only routes sit outside the public ``/api`` prefix so the edge never forwards them.
     app.include_router(internal_router)
+    app.include_router(registry_internal_router)
     # None when the broker is not configured; the SSO routes then answer 503.
     app.state.sso = sso
+    app.state.registry = registry
     return app
