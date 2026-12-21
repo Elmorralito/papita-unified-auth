@@ -32,6 +32,13 @@ from papita_unified_auth.application.registry import (
     RevokeGrant,
     SyncScopeInstances,
 )
+from papita_unified_auth.application.tenancy import (
+    CreateTenant,
+    ReadSubscriptions,
+    ReadTenants,
+    SetSubscription,
+    UpdateTenant,
+)
 from papita_unified_auth.infrastructure.wiring import AdminServices, RegistryServices
 from papita_unified_auth.presentation.app import build_app
 from papita_unified_auth.presentation.sso_router import SESSION_COOKIE
@@ -114,6 +121,11 @@ def _build(settings: AppSettings, zone: str = "vpn", *, with_directory: bool = T
         membership_status=SetMembershipStatus(context),
         principal_status=SetPrincipalStatus(context),
         sign_out=SignOutPrincipal(context),
+        read_tenants=ReadTenants(context),
+        create_tenant=CreateTenant(context),
+        update_tenant=UpdateTenant(context),
+        read_subscriptions=ReadSubscriptions(context),
+        set_subscription=SetSubscription(context),
     )
     app.dependency_overrides[access_zone] = lambda: zone
     return Rig(app, TestClient(app), sso, admin, admins)
@@ -175,6 +187,13 @@ def test_unsafe_routes_demand_an_idempotency_key(rig: Rig) -> None:
         ),
         ("PUT", f"/api/v1/admin/principals/{member.principal_id}/status", {"status": "disabled"}),
         ("POST", f"/api/v1/admin/principals/{member.principal_id}/sign-out", None),
+        ("POST", "/api/v1/admin/tenants", {"slug": "initech", "display_name": "Initech"}),
+        ("PATCH", f"/api/v1/admin/tenants/{rig.tenant_id}", {"status": "suspended"}),
+        (
+            "PUT",
+            f"/api/v1/admin/tenants/{rig.tenant_id}/apps/{rig.sso.repo.app.slug}/subscription",
+            {"enabled": False},
+        ),
     ):
         response = rig.client.request(method, url, json=body, headers=headers)
         assert response.status_code == 428, url
@@ -418,3 +437,139 @@ def test_a_directory_outage_while_disabling_is_a_retryable_502_after_local_locko
 
     assert response.status_code == 502
     assert rig.admin.world.principals[member.principal_id].status == "disabled"
+
+
+# --- tenants and subscriptions ----------------------------------------------------------------
+
+
+def test_a_tenant_is_created_listed_read_renamed_and_suspended(rig: Rig) -> None:
+    created = rig.client.post(
+        "/api/v1/admin/tenants", json={"slug": "Initech", "display_name": "Initech"}, headers=rig.headers()
+    )
+    tenant_id = created.json()["tenant_id"]
+
+    listed = rig.client.get("/api/v1/admin/tenants", headers=rig.headers())
+    one = rig.client.get(f"/api/v1/admin/tenants/{tenant_id}", headers=rig.headers())
+    renamed = rig.client.patch(
+        f"/api/v1/admin/tenants/{tenant_id}", json={"display_name": "Initech Ltd"}, headers=rig.headers()
+    )
+    suspended = rig.client.patch(
+        f"/api/v1/admin/tenants/{tenant_id}", json={"status": "suspended"}, headers=rig.headers()
+    )
+
+    assert created.status_code == 201
+    assert created.json() == {
+        "tenant_id": tenant_id,
+        "slug": "initech",
+        "display_name": "Initech",
+        "status": "active",
+    }
+    assert "initech" in [item["slug"] for item in listed.json()["items"]]
+    assert listed.headers["cache-control"] == "no-store" and one.json()["slug"] == "initech"
+    assert renamed.json()["display_name"] == "Initech Ltd" and renamed.json()["status"] == "active"
+    assert suspended.json()["status"] == "suspended" and suspended.json()["display_name"] == "Initech Ltd"
+
+
+def test_tenant_errors_map_to_stable_codes_without_echoing_input(rig: Rig) -> None:
+    rig.client.post(
+        "/api/v1/admin/tenants", json={"slug": "initech", "display_name": "I"}, headers=rig.headers()
+    )
+
+    taken = rig.client.post(
+        "/api/v1/admin/tenants", json={"slug": "INITECH", "display_name": "Other"}, headers=rig.headers()
+    )
+    malformed = rig.client.post(
+        "/api/v1/admin/tenants", json={"slug": "bad slug!", "display_name": "X"}, headers=rig.headers()
+    )
+    empty_update = rig.client.patch(f"/api/v1/admin/tenants/{rig.tenant_id}", json={}, headers=rig.headers())
+    bad_status = rig.client.patch(
+        f"/api/v1/admin/tenants/{rig.tenant_id}", json={"status": "deleted"}, headers=rig.headers()
+    )
+    extra = rig.client.post(
+        "/api/v1/admin/tenants",
+        json={"slug": "ok", "display_name": "X", "status": "suspended"},
+        headers=rig.headers(),
+    )
+    unknown = rig.client.get(f"/api/v1/admin/tenants/{uuid4()}", headers=rig.headers())
+
+    assert taken.status_code == 409 and taken.json()["error"]["error_code"] == "ALREADY_EXISTS"
+    assert malformed.status_code == 422 and malformed.json()["error"]["error_code"] == "INVALID_TENANT"
+    assert "bad slug" not in malformed.text
+    assert empty_update.status_code == 422 and empty_update.json()["error"]["error_code"] == "INVALID_TENANT"
+    assert bad_status.status_code == 422 and extra.status_code == 422
+    assert unknown.status_code == 404 and unknown.json()["error"]["error_code"] == "NOT_FOUND"
+
+
+def test_a_subscription_is_set_listed_narrowed_and_disabled(rig: Rig) -> None:
+    app_slug = rig.sso.repo.app.slug
+    url = f"/api/v1/admin/tenants/{rig.tenant_id}/apps/{app_slug}/subscription"
+
+    narrowed = rig.client.put(url, json={"enabled": True, "zone_ceiling": ["vpn"]}, headers=rig.headers())
+    disabled = rig.client.put(url, json={"enabled": False}, headers=rig.headers())
+    listed = rig.client.get(f"/api/v1/admin/tenants/{rig.tenant_id}/subscriptions", headers=rig.headers())
+
+    assert narrowed.status_code == 200
+    assert narrowed.json() == {
+        "app_slug": app_slug,
+        "enabled": True,
+        "zone_ceiling": ["vpn"],
+        "last_sync_revision": 0,
+    }
+    assert disabled.json()["enabled"] is False and disabled.json()["zone_ceiling"] == ["vpn"]
+    assert listed.json()["items"] == [disabled.json()]
+    assert listed.headers["cache-control"] == "no-store"
+
+
+def test_subscription_errors_map_to_stable_codes(rig: Rig) -> None:
+    app_slug = rig.sso.repo.app.slug
+    other = rig.client.post(
+        "/api/v1/admin/tenants", json={"slug": "initech", "display_name": "Initech"}, headers=rig.headers()
+    ).json()["tenant_id"]
+
+    no_ceiling = rig.client.put(
+        f"/api/v1/admin/tenants/{other}/apps/{app_slug}/subscription",
+        json={"enabled": True},
+        headers=rig.headers(),
+    )
+    bad_zone = rig.client.put(
+        f"/api/v1/admin/tenants/{other}/apps/{app_slug}/subscription",
+        json={"enabled": True, "zone_ceiling": ["moon"]},
+        headers=rig.headers(),
+    )
+    empty = rig.client.put(
+        f"/api/v1/admin/tenants/{other}/apps/{app_slug}/subscription",
+        json={"enabled": True, "zone_ceiling": []},
+        headers=rig.headers(),
+    )
+    unknown_tenant = rig.client.put(
+        f"/api/v1/admin/tenants/{uuid4()}/apps/{app_slug}/subscription",
+        json={"enabled": True, "zone_ceiling": ["vpn"]},
+        headers=rig.headers(),
+    )
+    unknown_app = rig.client.put(
+        f"/api/v1/admin/tenants/{other}/apps/nope/subscription",
+        json={"enabled": True, "zone_ceiling": ["vpn"]},
+        headers=rig.headers(),
+    )
+
+    assert (
+        no_ceiling.status_code == 422 and no_ceiling.json()["error"]["error_code"] == "INVALID_SUBSCRIPTION"
+    )
+    assert bad_zone.status_code == 422 and empty.status_code == 422
+    assert unknown_tenant.status_code == 404 and unknown_app.status_code == 404
+
+
+def test_tenancy_routes_are_closed_to_the_public_zone_and_to_non_operators(
+    rig: Rig, settings: AppSettings
+) -> None:
+    public = _build(settings, zone="public")
+
+    closed = public.client.get("/api/v1/admin/tenants", headers=public.headers())
+    anonymous = rig.client.get("/api/v1/admin/tenants")
+    not_operator = rig.client.post(
+        "/api/v1/admin/tenants",
+        json={"slug": "initech", "display_name": "I"},
+        headers=rig.headers(operator=False),
+    )
+
+    assert closed.status_code == 403 and anonymous.status_code == 401 and not_operator.status_code == 403

@@ -144,6 +144,7 @@ class SqlBrokerRepository(BrokerRepositoryPort):
         """Assemble the three-layer zone policy; missing rows yield denial, never access."""
         with self._sessions.tenant_session(tenant_id) as session:
             principal = session.get(PrincipalModel, principal_id)
+            tenant = session.get(TenantModel, tenant_id)
             membership = session.scalars(
                 select(TenantMembershipModel).where(
                     TenantMembershipModel.tenant_id == tenant_id,
@@ -176,7 +177,14 @@ class SqlBrokerRepository(BrokerRepositoryPort):
                 principal_active=principal is not None and principal.status == "active",
                 membership_active=membership is not None and membership.status == "active",
                 app_active=app.active,
-                tenant_subscription_enabled=subscription is not None and subscription.enabled,
+                # A suspended or missing tenant collapses the policy like a disabled subscription, so
+                # ticket renewals stop too and not only new sign-ins.
+                tenant_subscription_enabled=(
+                    tenant is not None
+                    and tenant.status == "active"
+                    and subscription is not None
+                    and subscription.enabled
+                ),
                 app_allowed_zones=app.allowed_zones,
                 tenant_zone_ceiling=(
                     parse_zone_set(subscription.zone_ceiling) if subscription is not None else frozenset()
