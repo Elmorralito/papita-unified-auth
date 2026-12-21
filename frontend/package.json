@@ -18,15 +18,15 @@
     "@papita/next-bff": "github:Elmorralito/papita-project-framework#v0.1.1&path:/packages/ts/next-bff",
     "@papita/ui": "github:Elmorralito/papita-project-framework#v0.1.1&path:/packages/ts/ui",
     "@papita/web-core": "github:Elmorralito/papita-project-framework#v0.1.1&path:/packages/ts/web-core",
-    "next": "16.5.1",
+    "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
-    "@types/react": "19.3.3",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vitest": "5.1.2"
   },
   "pnpm": {
