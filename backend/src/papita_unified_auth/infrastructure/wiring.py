@@ -26,6 +26,15 @@ from papita_unified_auth.application.admin import (
     SetPrincipalStatus,
     SignOutPrincipal,
 )
+from papita_unified_auth.application.app_admin import (
+    AppAdminContext,
+    ReadApps,
+    ReadManifests,
+    RegisterApp,
+    RotateCredential,
+    SetAppStatus,
+    UpdateApp,
+)
 from papita_unified_auth.application.ports import BrokerRepositoryPort, BrokerSessionPort
 from papita_unified_auth.application.registry import (
     DeactivateCustomRole,
@@ -56,12 +65,14 @@ from papita_unified_auth.application.tenancy import (
 from papita_unified_auth.infrastructure.clock import SystemClock
 from papita_unified_auth.infrastructure.cognito import build_cognito_upstream
 from papita_unified_auth.infrastructure.cognito_admin import build_cognito_directory
+from papita_unified_auth.infrastructure.credentials import ApiTokenMinter
 from papita_unified_auth.infrastructure.redis_sso import (
     RedisAuthzCodeStore,
     RedisBrokerSessionStore,
     RedisLoginTransactionStore,
 )
 from papita_unified_auth.infrastructure.sql_admin import SqlAdminStore
+from papita_unified_auth.infrastructure.sql_app_admin import SqlAppAdminStore
 from papita_unified_auth.infrastructure.sql_broker import SqlBrokerRepository
 from papita_unified_auth.infrastructure.sql_registry import (
     SqlAdminDirectory,
@@ -245,6 +256,12 @@ class AdminServices:
     update_tenant: UpdateTenant
     read_subscriptions: ReadSubscriptions
     set_subscription: SetSubscription
+    read_apps: ReadApps
+    register_app: RegisterApp
+    update_app: UpdateApp
+    set_app_status: SetAppStatus
+    rotate_credential: RotateCredential
+    read_manifests: ReadManifests
 
 
 def build_admin_services(
@@ -278,6 +295,7 @@ def build_admin_services(
         cursor_key=cursor_key,
         directory=directory,
     )
+    apps = AppAdminContext(store=SqlAppAdminStore(sessions), minter=ApiTokenMinter())
     return AdminServices(
         set_channel_policy=SetChannelPolicy(context=context),
         read_channel_policies=ReadChannelPolicies(context=context),
@@ -291,4 +309,10 @@ def build_admin_services(
         update_tenant=UpdateTenant(context=context),
         read_subscriptions=ReadSubscriptions(context=context),
         set_subscription=SetSubscription(context=context),
+        read_apps=ReadApps(context=apps),
+        register_app=RegisterApp(context=apps),
+        update_app=UpdateApp(context=apps),
+        set_app_status=SetAppStatus(context=apps),
+        rotate_credential=RotateCredential(context=apps),
+        read_manifests=ReadManifests(context=apps),
     )

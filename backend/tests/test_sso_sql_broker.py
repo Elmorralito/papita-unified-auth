@@ -10,11 +10,11 @@ from papita.data import TenantSessionFactory, build_engine
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
+from papita_unified_auth.domain.apps import M2M_CREDENTIAL_PREFIX
 from papita_unified_auth.domain.errors import MfaRequiredForZoneError, PrincipalInactiveError
 from papita_unified_auth.infrastructure import models
 from papita_unified_auth.infrastructure.database import TENANCY
 from papita_unified_auth.infrastructure.sql_broker import SqlBrokerRepository
-from papita_unified_auth.presentation.sso_router import M2M_CREDENTIAL_PREFIX
 from postgres_support import migrate_fresh_database
 
 ISSUER = "https://cognito.example.com/pool"

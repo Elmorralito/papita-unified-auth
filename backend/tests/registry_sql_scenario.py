@@ -25,6 +25,7 @@ from papita_unified_auth.application.registry import (
     RevokeGrant,
     SyncScopeInstances,
 )
+from papita_unified_auth.domain.apps import M2M_CREDENTIAL_PREFIX
 from papita_unified_auth.domain.errors import ManifestBreakingChangeError
 from papita_unified_auth.domain.registry import ScopeOutcome
 from papita_unified_auth.infrastructure import models
@@ -34,7 +35,6 @@ from papita_unified_auth.infrastructure.sql_registry import (
     SqlRegistryStore,
     SqlRegistryTx,
 )
-from papita_unified_auth.presentation.machine_auth import M2M_CREDENTIAL_PREFIX
 from registry_fakes import APP_SLUG, NOW, MutableClock, manifest_payload
 
 ACTOR = Actor(principal_id=None, actor_type="principal")

@@ -22,6 +22,7 @@ from papita_unified_auth.domain.errors import (
     DirectoryUnavailableError,
     DomainError,
     IdentityNotProvisionedError,
+    InvalidAppError,
     InvalidGrantExpiryError,
     InvalidGrantScopeError,
     InvalidInvitationError,
@@ -52,6 +53,7 @@ from papita_unified_auth.infrastructure.wiring import (
     build_sso_services,
 )
 from papita_unified_auth.presentation.admin_router import governance_router
+from papita_unified_auth.presentation.apps_router import apps_router
 from papita_unified_auth.presentation.registry_router import admin_router
 from papita_unified_auth.presentation.registry_router import internal_router as registry_internal_router
 from papita_unified_auth.presentation.routers import router
@@ -226,6 +228,12 @@ def register_domain_errors(errors: ErrorRegistry) -> ErrorRegistry:
         message="The subscription is invalid for this application.",
     )
     errors.register(
+        InvalidAppError,
+        http_status=422,
+        code="INVALID_APP",
+        message="The application settings are invalid.",
+    )
+    errors.register(
         AlreadyExistsError,
         http_status=409,
         code="ALREADY_EXISTS",
@@ -273,7 +281,15 @@ def build_app(settings: AppSettings | None = None) -> FastAPI:
 
     app = create_app(
         settings,
-        routers=[router, public_router, wellknown_router, admin_router, governance_router, tenancy_router],
+        routers=[
+            router,
+            public_router,
+            wellknown_router,
+            admin_router,
+            governance_router,
+            tenancy_router,
+            apps_router,
+        ],
         health=health,
         error_registry=errors,
         version=__version__,

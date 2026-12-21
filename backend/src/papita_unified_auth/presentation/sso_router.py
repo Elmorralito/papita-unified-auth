@@ -24,10 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from papita_unified_auth.application.ports import RegisteredAppView
 from papita_unified_auth.domain.errors import UpstreamAuthenticationFailedError
 from papita_unified_auth.infrastructure.wiring import SsoServices
-from papita_unified_auth.presentation.machine_auth import (
-    M2M_CREDENTIAL_PREFIX,  # noqa: F401
-    authenticate_machine,
-)
+from papita_unified_auth.presentation.machine_auth import authenticate_machine
 
 SESSION_COOKIE = "__Host-pua_sso"
 _NO_STORE = "no-store"

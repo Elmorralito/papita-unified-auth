@@ -13,9 +13,10 @@ from papita.auth import api_tokens
 from papita.testing.routes import iter_api_routes
 from papita.web.dependencies import access_zone
 
+from papita_unified_auth.domain.apps import M2M_CREDENTIAL_PREFIX
 from papita_unified_auth.domain.sso import pkce_s256_challenge
 from papita_unified_auth.presentation.app import build_app
-from papita_unified_auth.presentation.sso_router import M2M_CREDENTIAL_PREFIX, SESSION_COOKIE
+from papita_unified_auth.presentation.sso_router import SESSION_COOKIE
 from papita_unified_auth.settings import AppSettings
 from sso_fakes import (
     APP_SLUG,

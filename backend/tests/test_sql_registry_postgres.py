@@ -15,6 +15,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
 from admin_sql_scenario import run_admin_scenario
+from app_admin_sql_scenario import run_app_admin_scenario
 from papita_unified_auth.infrastructure import models
 from papita_unified_auth.infrastructure.database import TENANCY
 from postgres_support import migrate_fresh_database
@@ -79,6 +80,7 @@ def test_admin_scenario_on_a_migrated_database(postgres_url: str) -> None:
 
         run_admin_scenario(sessions, ids, MutableClock(NOW))
         run_tenancy_scenario(sessions, ids, MutableClock(NOW))
+        run_app_admin_scenario(sessions, ids)
 
         # the other tenant cannot read this tenant's channel policies or audit trail
         with sessions.tenant_session(ids.other_tenant_id) as s, s.begin():

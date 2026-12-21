@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -13,6 +13,7 @@ from papita.testing.routes import iter_api_routes
 from papita.web.dependencies import access_zone
 
 from admin_fakes import AdminRig, directory_down, make_admin_rig
+from app_admin_fakes import AppAdminRig, make_app_admin_rig
 from papita_unified_auth.application.admin import (
     InviteMember,
     QueryAuditEvents,
@@ -21,6 +22,14 @@ from papita_unified_auth.application.admin import (
     SetMembershipStatus,
     SetPrincipalStatus,
     SignOutPrincipal,
+)
+from papita_unified_auth.application.app_admin import (
+    ReadApps,
+    ReadManifests,
+    RegisterApp,
+    RotateCredential,
+    SetAppStatus,
+    UpdateApp,
 )
 from papita_unified_auth.application.registry import (
     DeactivateCustomRole,
@@ -66,6 +75,7 @@ class Rig:
     sso: Harness
     admin: AdminRig
     admins: FakeAdmins
+    apps: AppAdminRig = field(default_factory=make_app_admin_rig)
 
     @property
     def tenant_id(self) -> UUID:
@@ -113,6 +123,7 @@ def _build(settings: AppSettings, zone: str = "vpn", *, with_directory: bool = T
         machine_limiter=AllowAllLimiter(),  # type: ignore[arg-type]
     )
     context = admin.context
+    apps = make_app_admin_rig()
     app.state.admin = AdminServices(
         set_channel_policy=SetChannelPolicy(context),
         read_channel_policies=ReadChannelPolicies(context),
@@ -126,9 +137,15 @@ def _build(settings: AppSettings, zone: str = "vpn", *, with_directory: bool = T
         update_tenant=UpdateTenant(context),
         read_subscriptions=ReadSubscriptions(context),
         set_subscription=SetSubscription(context),
+        read_apps=ReadApps(apps.context),
+        register_app=RegisterApp(apps.context),
+        update_app=UpdateApp(apps.context),
+        set_app_status=SetAppStatus(apps.context),
+        rotate_credential=RotateCredential(apps.context),
+        read_manifests=ReadManifests(apps.context),
     )
     app.dependency_overrides[access_zone] = lambda: zone
-    return Rig(app, TestClient(app), sso, admin, admins)
+    return Rig(app, TestClient(app), sso, admin, admins, apps)
 
 
 @pytest.fixture
@@ -194,6 +211,10 @@ def test_unsafe_routes_demand_an_idempotency_key(rig: Rig) -> None:
             f"/api/v1/admin/tenants/{rig.tenant_id}/apps/{rig.sso.repo.app.slug}/subscription",
             {"enabled": False},
         ),
+        ("POST", "/api/v1/admin/apps", {"slug": "x", "display_name": "X", "allowed_zones": ["vpn"]}),
+        ("PATCH", "/api/v1/admin/apps/piggies", {"display_name": "Y"}),
+        ("PUT", "/api/v1/admin/apps/piggies/status", {"status": "disabled"}),
+        ("POST", "/api/v1/admin/apps/piggies/credential/rotate", None),
     ):
         response = rig.client.request(method, url, json=body, headers=headers)
         assert response.status_code == 428, url
