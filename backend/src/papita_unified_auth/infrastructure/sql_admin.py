@@ -22,14 +22,21 @@ from papita_unified_auth.application.admin_ports import (
     AuditRecord,
     ChannelPolicyView,
     LinkedIdentity,
+    MemberRecord,
     PrincipalRecord,
     SubscriptionRecord,
     TenantRecord,
 )
 from papita_unified_auth.application.ports import TenantView
-from papita_unified_auth.application.registry_ports import AuditEntry, MembershipView, SubscribedApp
+from papita_unified_auth.application.registry_ports import (
+    AuditEntry,
+    GrantView,
+    MembershipView,
+    SubscribedApp,
+)
 from papita_unified_auth.domain.entities import MembershipKind
 from papita_unified_auth.domain.errors import AlreadyExistsError
+from papita_unified_auth.domain.registry import ScopeRecord
 from papita_unified_auth.domain.zones import NetworkZone, parse_zone_set
 from papita_unified_auth.infrastructure.models import (
     AppRegistrationModel,
@@ -37,11 +44,18 @@ from papita_unified_auth.infrastructure.models import (
     ChannelAccessPolicyModel,
     ExternalIdentityModel,
     PrincipalModel,
+    PrincipalRoleGrantModel,
+    ScopeInstanceModel,
     TenantAppSubscriptionModel,
     TenantMembershipModel,
     TenantModel,
 )
-from papita_unified_auth.infrastructure.sql_registry import SqlRegistryTx, _aware
+from papita_unified_auth.infrastructure.sql_registry import (
+    SqlRegistryTx,
+    _aware,
+    _grant_view,
+    _scope_record,
+)
 
 _COGNITO_PROVIDER = "cognito"
 
@@ -155,6 +169,50 @@ class SqlAdminTx(SqlRegistryTx):
             values["status"] = status
         if values:
             self._s.execute(update(TenantModel).where(TenantModel.id == self._tenant_id).values(**values))
+
+    def members(self) -> tuple[MemberRecord, ...]:
+        """Every member of the tenant with their person, ordered by email."""
+        rows = self._s.execute(
+            select(TenantMembershipModel, PrincipalModel)
+            .join(PrincipalModel, PrincipalModel.id == TenantMembershipModel.principal_id)
+            .where(TenantMembershipModel.tenant_id == self._tenant_id)
+            .order_by(PrincipalModel.primary_email)
+        ).all()
+        return tuple(
+            MemberRecord(
+                membership_id=membership.id,
+                principal_id=principal.id,
+                email=principal.primary_email,
+                display_name=principal.display_name,
+                principal_status=principal.status,
+                kind=MembershipKind(membership.membership_kind),
+                status=membership.status,
+                expires_at=_aware(membership.expires_at),
+            )
+            for membership, principal in rows
+        )
+
+    def grants(self, app_id: UUID) -> tuple[GrantView, ...]:
+        """Non-revoked grants of the tenant for ``app_id``, oldest first."""
+        rows = self._s.scalars(
+            select(PrincipalRoleGrantModel)
+            .where(
+                PrincipalRoleGrantModel.tenant_id == self._tenant_id,
+                PrincipalRoleGrantModel.app_id == app_id,
+                PrincipalRoleGrantModel.revoked_at.is_(None),
+            )
+            .order_by(PrincipalRoleGrantModel.created_at, PrincipalRoleGrantModel.id)
+        )
+        return tuple(_grant_view(row) for row in rows)
+
+    def scopes(self, app_id: UUID) -> tuple[ScopeRecord, ...]:
+        """Every scope node of the tenant for ``app_id``, ordered by type then name."""
+        rows = self._s.scalars(
+            select(ScopeInstanceModel)
+            .where(ScopeInstanceModel.tenant_id == self._tenant_id, ScopeInstanceModel.app_id == app_id)
+            .order_by(ScopeInstanceModel.scope_type, ScopeInstanceModel.display_name, ScopeInstanceModel.id)
+        )
+        return tuple(_scope_record(row) for row in rows)
 
     def channel_policy(self, membership_id: UUID, app_id: UUID) -> ChannelPolicyView | None:
         """The member's policy for ``app_id``."""
@@ -270,6 +328,8 @@ class SqlAdminTx(SqlRegistryTx):
             query = query.where(AuditEventModel.target_id == audit_filter.target_id)
         if audit_filter.network_zone is not None:
             query = query.where(AuditEventModel.network_zone == audit_filter.network_zone)
+        if audit_filter.correlation_id is not None:
+            query = query.where(AuditEventModel.correlation_id == audit_filter.correlation_id)
         if audit_filter.since is not None:
             query = query.where(AuditEventModel.occurred_at >= audit_filter.since)
         if audit_filter.until is not None:

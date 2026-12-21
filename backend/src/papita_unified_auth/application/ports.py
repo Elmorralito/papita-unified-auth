@@ -84,6 +84,11 @@ class LoginTransaction:
     zone: NetworkZone
     upstream_nonce: str
     upstream_code_verifier: str
+    purpose: str = "app"
+    """``app`` for an application sign-in, ``operator`` for the operator console."""
+
+
+OPERATOR_PURPOSE = "operator"
 
 
 class LoginTransactionStorePort(Protocol):
@@ -180,6 +185,7 @@ class PrincipalView:
     principal_id: UUID
     active: bool
     awaiting_first_sign_in: bool = False
+    platform_operator: bool = False
 
 
 class BrokerRepositoryPort(Protocol):

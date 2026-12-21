@@ -31,6 +31,7 @@ from papita_unified_auth.application.sso import (
     LogoutSso,
     RenewChannelTicket,
     SsoContext,
+    StartOperatorSignIn,
     StartSsoAuthorize,
 )
 from papita_unified_auth.domain.zones import EffectiveZonePolicy, NetworkZone
@@ -160,6 +161,7 @@ class FakeRepository:
     policy: EffectiveZonePolicy
     principal_active: bool = True
     awaiting_first_sign_in: bool = False
+    platform_operator: bool = False
     activations: list[tuple[UUID, UUID]] = field(default_factory=list)
     audit: list[dict[str, Any]] = field(default_factory=list)
     m2m_hashes: dict[str, str] = field(default_factory=dict)
@@ -181,6 +183,7 @@ class FakeRepository:
             principal_id=self.principal_id,
             active=self.principal_active and not self.awaiting_first_sign_in,
             awaiting_first_sign_in=self.awaiting_first_sign_in,
+            platform_operator=self.platform_operator,
         )
 
     def activate_first_sign_in(self, *, tenant_id: UUID, principal_id: UUID) -> None:
@@ -217,6 +220,7 @@ class Harness:
     sessions: FakeSessions
     tokens: TokenService
     start: StartSsoAuthorize
+    start_operator: StartOperatorSignIn
     complete: CompleteCognitoCallback
     exchange: ExchangeSsoCode
     renew: RenewChannelTicket
@@ -286,6 +290,7 @@ def make_harness(
         sessions=sessions,
         tokens=tokens,
         start=StartSsoAuthorize(context=context, transactions=transactions, upstream=upstream),
+        start_operator=StartOperatorSignIn(transactions=transactions, upstream=upstream),
         complete=CompleteCognitoCallback(
             context=context,
             transactions=transactions,
@@ -332,6 +337,7 @@ def make_services(h: Harness) -> SsoServices:
         sessions=h.sessions,
         tokens=h.tokens,
         start=h.start,
+        start_operator=h.start_operator,
         complete=h.complete,
         exchange=h.exchange,
         renew=h.renew,

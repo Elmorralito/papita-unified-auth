@@ -17,6 +17,7 @@ from papita_unified_auth.application.admin_ports import (
     AuditRecord,
     ChannelPolicyView,
     LinkedIdentity,
+    MemberRecord,
     PrincipalRecord,
     SubscriptionRecord,
     TenantRecord,
@@ -24,12 +25,14 @@ from papita_unified_auth.application.admin_ports import (
 from papita_unified_auth.application.ports import ProvisionedIdentity, TenantView
 from papita_unified_auth.application.registry_ports import (
     AuditEntry,
+    GrantView,
     MembershipView,
     SubscribedApp,
     SubscriptionView,
 )
 from papita_unified_auth.domain.entities import MembershipKind
 from papita_unified_auth.domain.errors import AlreadyExistsError, DirectoryUnavailableError
+from papita_unified_auth.domain.registry import ScopeRecord
 from papita_unified_auth.domain.zones import NetworkZone
 from registry_fakes import NOW, FakeTx, MemberRow, MutableClock, OutboxRow, TenantState, World
 from sso_fakes import FakeSessions
@@ -173,6 +176,41 @@ class FakeAdminTx(FakeTx):
         elif status == "active":
             self.world.inactive_tenants.discard(self.tenant_id)
 
+    def members(self) -> tuple[MemberRecord, ...]:
+        records = [
+            MemberRecord(
+                membership_id=member.membership_id,
+                principal_id=member.principal_id,
+                email=member.email,
+                display_name=member.display_name,
+                principal_status="active" if member.principal_active else "disabled",
+                kind=member.kind,
+                status=member.status,
+                expires_at=member.expires_at,
+            )
+            for member in self.state.members.values()
+        ]
+        return tuple(sorted(records, key=lambda record: record.email))
+
+    def grants(self, app_id: UUID) -> tuple[GrantView, ...]:
+        return tuple(
+            GrantView(
+                grant_id=row.grant_id,
+                membership_id=row.membership_id,
+                role_source=row.role_source,
+                role_code=row.role_code,
+                scope_instance_id=row.scope_instance_id,
+                expires_at=row.expires_at,
+                revoked_at=None,
+            )
+            for row in self.state.grants.values()
+            if row.app_id == app_id and row.revoked_at is None
+        )
+
+    def scopes(self, app_id: UUID) -> tuple[ScopeRecord, ...]:
+        records = [record for owner, record in self.state.scopes.values() if owner == app_id]
+        return tuple(sorted(records, key=lambda record: (record.scope_type, record.display_name)))
+
     def channel_policy(self, membership_id: UUID, app_id: UUID) -> ChannelPolicyView | None:
         return self.state.policies.get((membership_id, app_id))
 
@@ -247,6 +285,8 @@ class FakeAdminTx(FakeTx):
             if audit_filter.target_id is not None and row.target_id != audit_filter.target_id:
                 continue
             if audit_filter.network_zone is not None and row.network_zone != audit_filter.network_zone:
+                continue
+            if audit_filter.correlation_id not in (None, row.correlation_id):
                 continue
             if audit_filter.since is not None and row.occurred_at < audit_filter.since:
                 continue

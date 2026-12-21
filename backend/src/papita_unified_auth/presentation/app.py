@@ -36,6 +36,7 @@ from papita_unified_auth.domain.errors import (
     MembershipExpiredError,
     MfaRequiredForZoneError,
     NotSubscribedError,
+    OperatorRequiredError,
     PrincipalInactiveError,
     RegistryEntityNotFoundError,
     ScopeParentMissingError,
@@ -54,6 +55,7 @@ from papita_unified_auth.infrastructure.wiring import (
 )
 from papita_unified_auth.presentation.admin_router import governance_router
 from papita_unified_auth.presentation.apps_router import apps_router
+from papita_unified_auth.presentation.operator_router import operator_router
 from papita_unified_auth.presentation.registry_router import admin_router
 from papita_unified_auth.presentation.registry_router import internal_router as registry_internal_router
 from papita_unified_auth.presentation.routers import router
@@ -82,6 +84,12 @@ def register_domain_errors(errors: ErrorRegistry) -> ErrorRegistry:
         http_status=403,
         code="CHANNEL_ZONE_DENIED",
         message="Access to this application is not permitted from the current network zone.",
+    )
+    errors.register(
+        OperatorRequiredError,
+        http_status=403,
+        code="ADMIN_FORBIDDEN",
+        message="This console is limited to platform operators.",
     )
     errors.register(
         MfaRequiredForZoneError,
@@ -289,6 +297,7 @@ def build_app(settings: AppSettings | None = None) -> FastAPI:
             governance_router,
             tenancy_router,
             apps_router,
+            operator_router,
         ],
         health=health,
         error_registry=errors,

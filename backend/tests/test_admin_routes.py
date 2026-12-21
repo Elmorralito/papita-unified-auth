@@ -14,6 +14,7 @@ from papita.web.dependencies import access_zone
 
 from admin_fakes import AdminRig, directory_down, make_admin_rig
 from app_admin_fakes import AppAdminRig, make_app_admin_rig
+from papita_unified_auth.application.access_views import ReadAccessState, ReadMembers
 from papita_unified_auth.application.admin import (
     InviteMember,
     QueryAuditEvents,
@@ -31,6 +32,7 @@ from papita_unified_auth.application.app_admin import (
     SetAppStatus,
     UpdateApp,
 )
+from papita_unified_auth.application.operator import ReadOperator
 from papita_unified_auth.application.registry import (
     DeactivateCustomRole,
     DefineCustomRole,
@@ -137,6 +139,9 @@ def _build(settings: AppSettings, zone: str = "vpn", *, with_directory: bool = T
         update_tenant=UpdateTenant(context),
         read_subscriptions=ReadSubscriptions(context),
         set_subscription=SetSubscription(context),
+        read_operator=ReadOperator(context),
+        read_members=ReadMembers(context),
+        read_access=ReadAccessState(context),
         read_apps=ReadApps(apps.context),
         register_app=RegisterApp(apps.context),
         update_app=UpdateApp(apps.context),
@@ -594,3 +599,91 @@ def test_tenancy_routes_are_closed_to_the_public_zone_and_to_non_operators(
     )
 
     assert closed.status_code == 403 and anonymous.status_code == 401 and not_operator.status_code == 403
+
+
+# --- operator console session -----------------------------------------------------------------
+
+_SESSION = "/api/v1/admin/session"
+
+
+def test_the_operator_sign_in_redirects_to_the_upstream_from_vpn(rig: Rig) -> None:
+    response = rig.client.get(
+        f"{_SESSION}/login", params={"return_to": "/admin/audit"}, follow_redirects=False
+    )
+
+    assert response.status_code == 302
+    assert response.headers["location"].startswith("https://login.example.com/oauth2/authorize?")
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_the_operator_sign_in_defaults_to_the_console_root(rig: Rig) -> None:
+    response = rig.client.get(f"{_SESSION}/login", follow_redirects=False)
+
+    assert response.status_code == 302
+    (transaction,) = rig.sso.transactions._items.values()
+    assert transaction.client_redirect_uri == "/"
+    assert transaction.purpose == "operator"
+
+
+@pytest.mark.parametrize("return_to", ["//evil.example.com", "https://evil.example.com", "admin"])
+def test_the_operator_sign_in_refuses_an_off_site_return_path(rig: Rig, return_to: str) -> None:
+    response = rig.client.get(f"{_SESSION}/login", params={"return_to": return_to}, follow_redirects=False)
+
+    assert response.status_code == 422
+    assert rig.sso.transactions._items == {}
+
+
+def test_the_operator_sign_in_is_closed_to_the_public_zone(settings: AppSettings) -> None:
+    rig = _build(settings, zone="public")
+
+    login = rig.client.get(f"{_SESSION}/login", follow_redirects=False)
+    me = rig.client.get(f"{_SESSION}/me", headers=rig.headers())
+
+    assert login.status_code == 403 and me.status_code == 403
+    assert rig.sso.transactions._items == {}
+
+
+def test_me_names_the_operator_behind_the_session_cookie(rig: Rig) -> None:
+    member = _member(rig, email="ops@example.com")
+    rig.admins.operators.add(member.principal_id)
+    session_id = rig.sso.sessions.create(
+        principal_id=member.principal_id, tenant_id=rig.tenant_id, mfa_verified=True
+    )
+
+    response = rig.client.get(f"{_SESSION}/me", headers={"Cookie": f"{SESSION_COOKIE}={session_id}"})
+
+    assert response.status_code == 200
+    assert response.json()["principal_id"] == str(member.principal_id)
+    assert response.json()["email"] == "ops@example.com"
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_a_bearer_session_id_is_accepted_like_the_cookie(rig: Rig) -> None:
+    member = _member(rig)
+    rig.admins.operators.add(member.principal_id)
+    session_id = rig.sso.sessions.create(
+        principal_id=member.principal_id, tenant_id=rig.tenant_id, mfa_verified=True
+    )
+    url = f"/api/v1/admin/tenants/{rig.tenant_id}/audit-events"
+
+    bearer = rig.client.get(url, headers={"Authorization": f"Bearer {session_id}"})
+    unknown = rig.client.get(url, headers={"Authorization": f"Bearer {'x' * 43}"})
+    malformed = rig.client.get(url, headers={"Authorization": "Basic abc"})
+
+    assert bearer.status_code == 200
+    assert unknown.status_code == 401 and malformed.status_code == 401
+
+
+def test_a_bearer_session_still_has_to_be_an_mfa_operator_session(rig: Rig) -> None:
+    member = _member(rig)
+    session_id = rig.sso.sessions.create(
+        principal_id=member.principal_id, tenant_id=rig.tenant_id, mfa_verified=True
+    )
+
+    response = rig.client.get(f"{_SESSION}/me", headers={"Authorization": f"Bearer {session_id}"})
+
+    assert response.status_code == 403
+
+
+def test_me_needs_a_session(rig: Rig) -> None:
+    assert rig.client.get(f"{_SESSION}/me").status_code == 401

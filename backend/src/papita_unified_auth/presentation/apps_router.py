@@ -9,10 +9,16 @@ and is never readable afterwards: only its non-secret prefix is.
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
+from fastapi import Path as PathParam
 from papita.web import IdempotencyKey, require_zones
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from papita_unified_auth.application.app_admin import IssuedCredential, ManifestDiff, RoleChange
+from papita_unified_auth.application.app_admin import (
+    IssuedCredential,
+    ManifestDiff,
+    ManifestDocument,
+    RoleChange,
+)
 from papita_unified_auth.application.app_admin_ports import AppRecord, ManifestHistoryItem
 from papita_unified_auth.presentation.admin_router import AdminDep
 from papita_unified_auth.presentation.registry_router import ActorDep, AppSlug
@@ -115,6 +121,15 @@ class ManifestHistoryResponse(BaseModel):
     """Stored manifest versions, oldest first."""
 
     items: list[ManifestVersionResponse]
+
+
+class ManifestDocumentResponse(BaseModel):
+    """A stored manifest version with its payload, which the console renders without app-specific code."""
+
+    version_number: int
+    manifest_sha256: str
+    active: bool
+    manifest: dict[str, Any]
 
 
 class RoleChangeResponse(BaseModel):
@@ -311,3 +326,35 @@ def diff_manifests(
     return _diff_response(
         admin.read_manifests.diff(app_slug, from_version=from_version, to_version=to_version)
     )
+
+
+def _document_response(document: ManifestDocument) -> ManifestDocumentResponse:
+    """Map a stored manifest version with its payload to its response."""
+    return ManifestDocumentResponse(
+        version_number=document.version_number,
+        manifest_sha256=document.manifest_sha256,
+        active=document.active,
+        manifest=dict(document.manifest),
+    )
+
+
+@apps_router.get("/apps/{app_slug}/manifest", response_model=ManifestDocumentResponse)
+def get_active_manifest(
+    app_slug: AppSlug, _actor: ActorDep, admin: AdminDep, response: Response
+) -> ManifestDocumentResponse:
+    """The manifest currently in force: modules, permissions, roles and scope types."""
+    response.headers.update(_NO_STORE)
+    return _document_response(admin.read_manifests.document(app_slug))
+
+
+@apps_router.get("/apps/{app_slug}/manifests/{version_number}", response_model=ManifestDocumentResponse)
+def get_manifest_version(
+    app_slug: AppSlug,
+    version_number: Annotated[int, PathParam(ge=1)],
+    _actor: ActorDep,
+    admin: AdminDep,
+    response: Response,
+) -> ManifestDocumentResponse:
+    """One stored manifest version with its payload."""
+    response.headers.update(_NO_STORE)
+    return _document_response(admin.read_manifests.document(app_slug, version_number))

@@ -16,6 +16,7 @@ from papita.data import TenantSessionFactory
 from papita.redis import FailurePolicy, KeyBuilder, SlidingWindowRateLimiter
 from papita.redis.sessions import RedisSessionStore
 
+from papita_unified_auth.application.access_views import ReadAccessState, ReadMembers
 from papita_unified_auth.application.admin import (
     AdminContext,
     InviteMember,
@@ -35,6 +36,7 @@ from papita_unified_auth.application.app_admin import (
     SetAppStatus,
     UpdateApp,
 )
+from papita_unified_auth.application.operator import ReadOperator
 from papita_unified_auth.application.ports import BrokerRepositoryPort, BrokerSessionPort
 from papita_unified_auth.application.registry import (
     DeactivateCustomRole,
@@ -53,6 +55,7 @@ from papita_unified_auth.application.sso import (
     LogoutSso,
     RenewChannelTicket,
     SsoContext,
+    StartOperatorSignIn,
     StartSsoAuthorize,
 )
 from papita_unified_auth.application.tenancy import (
@@ -97,6 +100,7 @@ class SsoServices:
     sessions: BrokerSessionPort
     tokens: TokenService
     start: StartSsoAuthorize
+    start_operator: StartOperatorSignIn
     complete: CompleteCognitoCallback
     exchange: ExchangeSsoCode
     renew: RenewChannelTicket
@@ -156,6 +160,7 @@ def build_sso_services(
         sessions=broker_sessions,
         tokens=token_service,
         start=StartSsoAuthorize(context=context, transactions=transactions, upstream=upstream),
+        start_operator=StartOperatorSignIn(transactions=transactions, upstream=upstream),
         complete=CompleteCognitoCallback(
             context=context,
             transactions=transactions,
@@ -256,6 +261,9 @@ class AdminServices:
     update_tenant: UpdateTenant
     read_subscriptions: ReadSubscriptions
     set_subscription: SetSubscription
+    read_operator: ReadOperator
+    read_members: ReadMembers
+    read_access: ReadAccessState
     read_apps: ReadApps
     register_app: RegisterApp
     update_app: UpdateApp
@@ -309,6 +317,9 @@ def build_admin_services(
         update_tenant=UpdateTenant(context=context),
         read_subscriptions=ReadSubscriptions(context=context),
         set_subscription=SetSubscription(context=context),
+        read_operator=ReadOperator(context=context),
+        read_members=ReadMembers(context=context),
+        read_access=ReadAccessState(context=context),
         read_apps=ReadApps(context=apps),
         register_app=RegisterApp(context=apps),
         update_app=UpdateApp(context=apps),

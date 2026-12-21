@@ -12,6 +12,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
 from papita_unified_auth.application.ports import (
+    OPERATOR_PURPOSE,
     AuthzCodeStorePort,
     BrokerRepositoryPort,
     BrokerSessionPort,
@@ -19,11 +20,13 @@ from papita_unified_auth.application.ports import (
     IssuedAuthzCode,
     LoginTransaction,
     LoginTransactionStorePort,
+    PrincipalView,
     RegisteredAppView,
     SignedToken,
     TokenMintPort,
     UpstreamOidcPort,
 )
+from papita_unified_auth.domain.apps import SYSTEM_AUDIT_TENANT_ID
 from papita_unified_auth.domain.errors import (
     AppMismatchError,
     AuthorizationCodeInvalidError,
@@ -32,6 +35,7 @@ from papita_unified_auth.domain.errors import (
     IdentityNotProvisionedError,
     MembershipExpiredError,
     MfaRequiredForZoneError,
+    OperatorRequiredError,
     PrincipalInactiveError,
     SsoRequestInvalidError,
     SsoSessionInvalidError,
@@ -42,6 +46,7 @@ from papita_unified_auth.domain.sso import (
     pkce_s256_challenge,
     pkce_s256_matches,
     session_digest,
+    validate_return_path,
 )
 from papita_unified_auth.domain.zones import NetworkZone
 
@@ -51,6 +56,8 @@ _DENIAL_ERRORS: tuple[type[DomainError], ...] = (
     PrincipalInactiveError,
     MembershipExpiredError,
 )
+OPERATOR_ZONES: frozenset[NetworkZone] = frozenset({"vpn", "lan"})
+_OPERATOR_TARGET = ("operator_console", "workbench")
 _MIN_CLIENT_STATE_LENGTH = 16
 _MAX_CLIENT_STATE_LENGTH = 512
 
@@ -202,6 +209,45 @@ class StartSsoAuthorize:
         )
 
 
+class StartOperatorSignIn:
+    """Start a sign-in to the operator console: no application, no tenant, vpn or lan only."""
+
+    def __init__(self, *, transactions: LoginTransactionStorePort, upstream: UpstreamOidcPort) -> None:
+        self._transactions = transactions
+        self._upstream = upstream
+
+    def execute(self, *, return_path: str, zone: NetworkZone) -> str:
+        """Return the upstream authorize URL; the browser lands on ``return_path`` afterwards.
+
+        Raises:
+            ChannelZoneDeniedError: from any zone but vpn or lan.
+            SsoRequestInvalidError: when ``return_path`` is not a plain same-site path.
+        """
+        if zone not in OPERATOR_ZONES:
+            raise ChannelZoneDeniedError("the operator console is only available from vpn or lan")
+        path = validate_return_path(return_path)
+        upstream_verifier = secrets.token_urlsafe(64)
+        upstream_nonce = secrets.token_urlsafe(32)
+        server_state = self._transactions.issue(
+            LoginTransaction(
+                app_slug="",
+                tenant_id=SYSTEM_AUDIT_TENANT_ID,
+                client_redirect_uri=path,
+                client_state="",
+                client_code_challenge="",
+                zone=zone,
+                upstream_nonce=upstream_nonce,
+                upstream_code_verifier=upstream_verifier,
+                purpose=OPERATOR_PURPOSE,
+            )
+        )
+        return self._upstream.authorization_url(
+            state=server_state,
+            nonce=upstream_nonce,
+            code_challenge=pkce_s256_challenge(upstream_verifier),
+        )
+
+
 class CompleteCognitoCallback:
     """Verify the upstream login, open a broker session and issue a single-use authorization code."""
 
@@ -237,6 +283,8 @@ class CompleteCognitoCallback:
         principal = self._context.repository.find_principal_by_identity(identity.issuer, identity.subject)
         if principal is None:
             raise IdentityNotProvisionedError("the identity is not linked to a principal")
+        if transaction.purpose == OPERATOR_PURPOSE:
+            return self._complete_operator(transaction, principal, identity.mfa_verified)
         app = self._context.active_app(transaction.app_slug)
 
         if principal.awaiting_first_sign_in:
@@ -275,6 +323,42 @@ class CompleteCognitoCallback:
             ),
             session_id=session_id,
         )
+
+    def _complete_operator(
+        self, transaction: LoginTransaction, principal: PrincipalView, mfa_verified: bool
+    ) -> CallbackOutcome:
+        """Open a console session only for an active platform operator with a second factor.
+
+        Every refusal is audited on the platform trail before the error propagates, and no session
+        exists until all checks pass. The per-request admin gate checks the same facts again.
+        """
+
+        def audit(action: str) -> None:
+            self._context.repository.record_audit(
+                tenant_id=SYSTEM_AUDIT_TENANT_ID,
+                principal_id=principal.principal_id,
+                action=action,
+                target_type=_OPERATOR_TARGET[0],
+                target_id=_OPERATOR_TARGET[1],
+                zone=transaction.zone,
+            )
+
+        if not principal.active:
+            audit("operator.denied")
+            raise PrincipalInactiveError("the principal is not active")
+        if not principal.platform_operator:
+            audit("operator.denied")
+            raise OperatorRequiredError("the console is limited to platform operators")
+        if not mfa_verified:
+            audit("operator.denied")
+            raise MfaRequiredForZoneError("the console requires a multi-factor sign-in")
+        session_id = self._sessions.create(
+            principal_id=principal.principal_id,
+            tenant_id=SYSTEM_AUDIT_TENANT_ID,
+            mfa_verified=True,
+        )
+        audit("operator.signed_in")
+        return CallbackOutcome(redirect_url=transaction.client_redirect_uri, session_id=session_id)
 
 
 class ExchangeSsoCode:

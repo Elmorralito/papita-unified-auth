@@ -69,6 +69,7 @@ class RedisLoginTransactionStore(LoginTransactionStorePort):
                 "zone": transaction.zone,
                 "upstream_nonce": transaction.upstream_nonce,
                 "upstream_code_verifier": transaction.upstream_code_verifier,
+                "purpose": transaction.purpose,
             }
         )
         try:
@@ -100,6 +101,7 @@ class RedisLoginTransactionStore(LoginTransactionStorePort):
                 zone=parse_zone(data["zone"]),
                 upstream_nonce=str(data["upstream_nonce"]),
                 upstream_code_verifier=str(data["upstream_code_verifier"]),
+                purpose=str(data.get("purpose", "app")),
             )
         except (KeyError, TypeError, ValueError):
             return None

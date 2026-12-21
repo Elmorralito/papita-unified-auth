@@ -29,6 +29,7 @@ from papita_unified_auth.presentation.registry_router import (
 _NO_STORE = {"Cache-Control": "no-store"}
 _ACTION_PATTERN = r"^[a-z0-9][a-z0-9_.:-]{0,127}$"
 _TYPE_PATTERN = r"^[a-z0-9][a-z0-9_.:-]{0,63}$"
+_CORRELATION_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
 
 Zone = Literal["public", "vpn", "lan"]
 
@@ -154,6 +155,137 @@ def list_channel_policies(
     return ChannelPolicyList(items=[_policy_response(policy) for policy in policies])
 
 
+# --- directory and access state -----------------------------------------------------------------
+
+
+class MemberResponse(BaseModel):
+    """One member of a tenant: the person and their membership."""
+
+    membership_id: UUID
+    principal_id: UUID
+    email: str
+    display_name: str
+    principal_status: str
+    kind: str
+    status: str
+    expires_at: AwareDatetime | None
+
+
+class MemberList(BaseModel):
+    """Every member of a tenant."""
+
+    items: list[MemberResponse]
+
+
+class GrantItemResponse(BaseModel):
+    """A stored, non-revoked grant of a role to a membership."""
+
+    grant_id: UUID
+    membership_id: UUID
+    role_source: str
+    role_code: str
+    scope_instance_id: UUID | None
+    expires_at: AwareDatetime | None
+
+
+class GrantItemList(BaseModel):
+    """The non-revoked grants of a tenant for one application."""
+
+    items: list[GrantItemResponse]
+
+
+class ScopeNodeResponse(BaseModel):
+    """One synced scope node of an application."""
+
+    scope_instance_id: UUID
+    scope_type: str
+    external_scope_id: str
+    parent_scope_instance_id: UUID | None
+    display_name: str
+    active: bool
+
+
+class ScopeNodeList(BaseModel):
+    """The scope tree of a tenant for one application, flat, parents by id."""
+
+    items: list[ScopeNodeResponse]
+
+
+@governance_router.get("/tenants/{tenant_id}/members", response_model=MemberList)
+def list_members(tenant_id: UUID, _actor: ActorDep, admin: AdminDep, response: Response) -> MemberList:
+    """The tenant's member directory, ordered by email."""
+    response.headers.update(_NO_STORE)
+    return MemberList(
+        items=[
+            MemberResponse(
+                membership_id=member.membership_id,
+                principal_id=member.principal_id,
+                email=member.email,
+                display_name=member.display_name,
+                principal_status=member.principal_status,
+                kind=member.kind.value,
+                status=member.status,
+                expires_at=member.expires_at,
+            )
+            for member in admin.read_members.execute(tenant_id)
+        ]
+    )
+
+
+@governance_router.get("/tenants/{tenant_id}/apps/{app_slug}/grants", response_model=GrantItemList)
+def list_grants(
+    tenant_id: UUID,
+    app_slug: AppSlug,
+    _actor: ActorDep,
+    registry: RegistryDep,
+    admin: AdminDep,
+    response: Response,
+) -> GrantItemList:
+    """The tenant's non-revoked grants for the application, expired ones included."""
+    response.headers.update(_NO_STORE)
+    grants = admin.read_access.grants(app=target_app(registry, app_slug), tenant_id=tenant_id)
+    return GrantItemList(
+        items=[
+            GrantItemResponse(
+                grant_id=grant.grant_id,
+                membership_id=grant.membership_id,
+                role_source=grant.role_source.value,
+                role_code=grant.role_code,
+                scope_instance_id=grant.scope_instance_id,
+                expires_at=grant.expires_at,
+            )
+            for grant in grants
+        ]
+    )
+
+
+@governance_router.get("/tenants/{tenant_id}/apps/{app_slug}/scopes", response_model=ScopeNodeList)
+def list_scopes(
+    tenant_id: UUID,
+    app_slug: AppSlug,
+    _actor: ActorDep,
+    registry: RegistryDep,
+    admin: AdminDep,
+    response: Response,
+) -> ScopeNodeList:
+    """The scope nodes the application synced for the tenant, for the cascading pickers."""
+    response.headers.update(_NO_STORE)
+    scopes = admin.read_access.scopes(app=target_app(registry, app_slug), tenant_id=tenant_id)
+    return ScopeNodeList(
+        items=[
+            ScopeNodeResponse(
+                scope_instance_id=scope.id,
+                scope_type=scope.scope_type,
+                external_scope_id=scope.external_scope_id,
+                parent_scope_instance_id=scope.parent_id,
+                display_name=scope.display_name,
+                active=scope.active,
+            )
+            for scope in scopes
+        ]
+    )
+
+
 # --- audit explorer ---------------------------------------------------------------------------
 
 
@@ -203,6 +335,7 @@ def _audit_page(  # noqa: PLR0913 - the filters are the operation's query surfac
     target_type: str | None,
     target_id: str | None,
     zone: Zone | None,
+    correlation_id: str | None,
     since: AwareDatetime | None,
     until: AwareDatetime | None,
     limit: int,
@@ -216,6 +349,7 @@ def _audit_page(  # noqa: PLR0913 - the filters are the operation's query surfac
             target_type=target_type,
             target_id=target_id,
             network_zone=zone,
+            correlation_id=correlation_id,
             since=since,
             until=until,
         ),
@@ -235,6 +369,7 @@ def list_audit_events(  # noqa: PLR0913, PLR0917 - filters are the operation's q
     target_type: Annotated[str | None, Query(pattern=_TYPE_PATTERN)] = None,
     target_id: Annotated[str | None, Query(max_length=255)] = None,
     zone: Zone | None = None,
+    correlation_id: Annotated[str | None, Query(max_length=128, pattern=_CORRELATION_PATTERN)] = None,
     since: AwareDatetime | None = None,
     until: AwareDatetime | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -250,6 +385,7 @@ def list_audit_events(  # noqa: PLR0913, PLR0917 - filters are the operation's q
         target_type=target_type,
         target_id=target_id,
         zone=zone,
+        correlation_id=correlation_id,
         since=since,
         until=until,
         limit=limit,
@@ -267,6 +403,7 @@ def list_platform_audit_events(  # noqa: PLR0913, PLR0917 - filters are the oper
     target_type: Annotated[str | None, Query(pattern=_TYPE_PATTERN)] = None,
     target_id: Annotated[str | None, Query(max_length=255)] = None,
     zone: Zone | None = None,
+    correlation_id: Annotated[str | None, Query(max_length=128, pattern=_CORRELATION_PATTERN)] = None,
     since: AwareDatetime | None = None,
     until: AwareDatetime | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -282,6 +419,7 @@ def list_platform_audit_events(  # noqa: PLR0913, PLR0917 - filters are the oper
         target_type=target_type,
         target_id=target_id,
         zone=zone,
+        correlation_id=correlation_id,
         since=since,
         until=until,
         limit=limit,

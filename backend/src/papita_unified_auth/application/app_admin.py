@@ -321,10 +321,39 @@ class ManifestDiff:
 
 
 @dataclass(frozen=True, slots=True)
+class ManifestDocument:
+    """One stored manifest version with its payload, for the console's manifest explorer."""
+
+    version_number: int
+    manifest_sha256: str
+    active: bool
+    manifest: Mapping[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
 class ReadManifests:
     """Inspect the manifest versions an application published."""
 
     context: AppAdminContext
+
+    def document(self, slug: str, version_number: int | None = None) -> ManifestDocument:
+        """A stored version with its payload; ``None`` selects the one currently in force.
+
+        Raises:
+            RegistryEntityNotFoundError: when the application has no such version (or none active).
+        """
+        with self.context.store.transaction() as tx:
+            app = _require_app(tx, slug)
+            wanted = app.active_manifest_version if version_number is None else version_number
+            version = None if wanted is None else tx.manifest_version(app.app_id, wanted)
+        if version is None:
+            raise RegistryEntityNotFoundError("the manifest version does not exist")
+        return ManifestDocument(
+            version_number=version.version_number,
+            manifest_sha256=version.manifest_sha256,
+            active=version.version_number == app.active_manifest_version,
+            manifest=version.manifest_json,
+        )
 
     def history(self, slug: str) -> tuple[ManifestHistoryItem, ...]:
         """Every stored version, oldest first."""

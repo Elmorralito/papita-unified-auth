@@ -94,6 +94,7 @@ class SqlBrokerRepository(BrokerRepositoryPort):
                 principal_id=row.id,
                 active=row.status == "active",
                 awaiting_first_sign_in=row.status == "invited",
+                platform_operator=row.platform_operator,
             )
 
     def activate_first_sign_in(self, *, tenant_id: UUID, principal_id: UUID) -> None:

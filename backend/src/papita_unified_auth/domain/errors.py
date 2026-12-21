@@ -19,6 +19,10 @@ class ChannelZoneDeniedError(DomainError):
     """Raised when a principal attempts to enter an application from an unpermitted zone."""
 
 
+class OperatorRequiredError(DomainError):
+    """Raised when someone who is not an active platform operator tries to sign in to the console."""
+
+
 class MfaRequiredForZoneError(DomainError):
     """Raised when the requested network zone requires MFA proof absent from the session."""
 
