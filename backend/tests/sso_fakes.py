@@ -103,6 +103,18 @@ class FakeCodes:
         return self._items.pop(code, None)
 
 
+class FakeRefusalAuditBudget:
+    """Counts spends per key and allows the first ``limit`` of them, like the Redis-backed limiter."""
+
+    def __init__(self, *, limit: int) -> None:
+        self._limit = limit
+        self._spent: dict[str, int] = {}
+
+    def allow(self, key: str) -> bool:
+        self._spent[key] = self._spent.get(key, 0) + 1
+        return self._spent[key] <= self._limit
+
+
 class FakeSessions:
     """Broker sessions held in a dict; revocation removes them."""
 
@@ -297,6 +309,7 @@ def make_harness(
             upstream=upstream,
             codes=codes,
             sessions=sessions,
+            refusal_audit=FakeRefusalAuditBudget(limit=5),
         ),
         exchange=ExchangeSsoCode(context=context, codes=codes, sessions=sessions),
         renew=RenewChannelTicket(context=context, sessions=sessions),

@@ -4,7 +4,8 @@ Nobody can be invited into the console before one operator exists, so the first 
 from the command line by whoever holds the database credentials (``papita-unified-auth
 bootstrap-operator``). The operator signs in through the same Cognito flow and MFA gate as every
 later one; this only creates the principal, links its upstream identity and records the audit
-event. Running it again for the same person is a no-op that re-asserts the flag.
+event. Running it again for the same person re-asserts the flag and writes another
+``operator.bootstrapped`` audit event, so the audit trail shows every run.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from papita.data import TenantSessionFactory
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from papita_unified_auth.domain.apps import SYSTEM_AUDIT_TENANT_ID
 from papita_unified_auth.infrastructure.models import AuditEventModel, ExternalIdentityModel, PrincipalModel
@@ -31,7 +32,9 @@ def bootstrap_operator(
     """Create or promote the principal ``email``, link ``(issuer, subject)`` and audit it.
 
     Everything happens in one transaction pinned to the platform audit scope, so the change and
-    its audit event commit or fail together.
+    its audit event commit or fail together. The audit metadata records whether the principal was
+    created, its previous status (a suspended or disabled person is reactivated and that is shown
+    here) and whether the identity was newly linked.
 
     Raises:
         ValueError: when the identity is already linked to a different principal.
@@ -39,8 +42,9 @@ def bootstrap_operator(
     normalised = email.strip().lower()
     with sessions.tenant_session(SYSTEM_AUDIT_TENANT_ID) as session, session.begin():
         principal = session.scalars(
-            select(PrincipalModel).where(PrincipalModel.primary_email == normalised)
+            select(PrincipalModel).where(func.lower(PrincipalModel.primary_email) == normalised)
         ).one_or_none()
+        previous_status = None if principal is None else principal.status
         if principal is None:
             principal = PrincipalModel(
                 primary_email=normalised,
@@ -59,6 +63,7 @@ def bootstrap_operator(
                 ExternalIdentityModel.issuer == issuer, ExternalIdentityModel.subject == subject
             )
         ).one_or_none()
+        identity_linked = existing is None
         if existing is None:
             session.add(
                 ExternalIdentityModel(
@@ -76,7 +81,12 @@ def bootstrap_operator(
                 target_type="principal",
                 target_id=str(principal.id),
                 network_zone=None,
-                metadata_json={},
+                # What this run changed, so a reactivation of a suspended person is visible in the trail.
+                metadata_json={
+                    "created": previous_status is None,
+                    "previous_status": previous_status,
+                    "identity_linked": identity_linked,
+                },
             )
         )
         return principal.id

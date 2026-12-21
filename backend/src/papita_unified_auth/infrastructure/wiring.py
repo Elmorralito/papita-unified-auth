@@ -88,6 +88,9 @@ from papita_unified_auth.settings import AppSettings
 APP_NAME = "papita-unified-auth"
 _AUTHORIZE_LIMIT = (30, 60)
 _CALLBACK_LIMIT = (60, 60)
+# Audited refusals per upstream identity: the first five in a rolling day are written, the rest are
+# refused without a row. The refusal itself is never skipped.
+_UNLINKED_REFUSAL_AUDIT = (5, 86_400)
 _TOKEN_LIMIT = (120, 60)
 _REGISTRY_LIMIT = (120, 60)
 
@@ -167,6 +170,16 @@ def build_sso_services(
             upstream=upstream,
             codes=codes,
             sessions=broker_sessions,
+            refusal_audit=RateLimitedRefusalAuditBudget(
+                SlidingWindowRateLimiter(
+                    redis_client,
+                    keys,
+                    limit=_UNLINKED_REFUSAL_AUDIT[0],
+                    window_seconds=_UNLINKED_REFUSAL_AUDIT[1],
+                    failure_policy=FailurePolicy.OPEN,
+                    name="sso-unlinked-refusal",
+                )
+            ),
         ),
         exchange=ExchangeSsoCode(context=context, codes=codes, sessions=broker_sessions),
         renew=RenewChannelTicket(context=context, sessions=broker_sessions),
@@ -183,6 +196,21 @@ def _require[T](value: T | None, name: str) -> T:
     if value is None:
         raise ValueError(f"{name} is required when single sign-on is configured")
     return value
+
+
+class RateLimitedRefusalAuditBudget:
+    """The refusal-audit budget on the papita sliding-window limiter.
+
+    It opens when Redis is unreachable, so a Redis outage can only add audit rows, never hide one
+    or change the refusal. The key is hashed by the limiter.
+    """
+
+    def __init__(self, limiter: SlidingWindowRateLimiter) -> None:
+        self._limiter = limiter
+
+    def allow(self, key: str) -> bool:
+        """Spend one unit of ``key``'s budget; ``True`` while it still has room."""
+        return self._limiter.hit(key).allowed
 
 
 def _limiter(

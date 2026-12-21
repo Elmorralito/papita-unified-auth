@@ -66,6 +66,7 @@ def _migrate() -> int:
 def _bootstrap_operator(args: argparse.Namespace) -> int:
     """Create the first platform operator from an email and their Cognito ``sub``."""
     from papita.data import TenantSessionFactory, build_engine  # noqa: PLC0415
+    from sqlalchemy.exc import IntegrityError  # noqa: PLC0415
     from sqlalchemy.orm import sessionmaker  # noqa: PLC0415
 
     from papita_unified_auth.infrastructure.bootstrap import bootstrap_operator  # noqa: PLC0415
@@ -87,6 +88,16 @@ def _bootstrap_operator(args: argparse.Namespace) -> int:
             issuer=issuer,
             subject=args.subject,
         )
+    except ValueError as exc:
+        print(f"bootstrap-operator refused: {exc}", file=sys.stderr)
+        return 2
+    except IntegrityError:
+        # The driver message carries the SQL and the email; report only the outcome.
+        print(
+            "bootstrap-operator refused: the operator changed concurrently; re-run to confirm",
+            file=sys.stderr,
+        )
+        return 2
     finally:
         engine.dispose()
     print(f"platform operator ready: {principal_id}")

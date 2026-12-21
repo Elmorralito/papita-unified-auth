@@ -16,8 +16,16 @@ from papita_unified_auth.domain.errors import (
     SsoRequestInvalidError,
     UpstreamAuthenticationFailedError,
 )
-from papita_unified_auth.domain.sso import validate_return_path
-from sso_fakes import Harness, make_harness
+from papita_unified_auth.domain.sso import pkce_s256_challenge, validate_return_path
+from sso_fakes import (
+    APP_SLUG,
+    REDIRECT_URI,
+    TENANT_SLUG,
+    Harness,
+    client_state,
+    client_verifier,
+    make_harness,
+)
 
 
 def _start(h: Harness, *, return_path: str = "/admin/principals", zone: str = "vpn") -> str:
@@ -141,3 +149,68 @@ def test_a_sign_in_that_changes_zone_midway_is_refused() -> None:
         h.complete.execute(server_state=state, upstream_code="code", zone="lan")
 
     assert h.sessions.items == {}
+
+
+def test_a_session_is_not_kept_when_its_sign_in_cannot_be_audited(monkeypatch: pytest.MonkeyPatch) -> None:
+    h = _operator_harness(mfa_verified=True)
+
+    def unavailable(**_: object) -> None:
+        raise RuntimeError("audit store unavailable")
+
+    monkeypatch.setattr(h.repo, "record_audit", unavailable)
+
+    with pytest.raises(RuntimeError):
+        h.complete.execute(server_state=_start(h), upstream_code="code", zone="vpn")
+
+    assert h.sessions.items == {}
+
+
+def _stranger(h: Harness, subject: str) -> None:
+    h.upstream.identity = type(h.upstream.identity)(
+        issuer=h.upstream.identity.issuer, subject=subject, mfa_verified=True
+    )
+
+
+def test_unlinked_operator_refusals_are_audited_five_times_per_identity_then_ignored() -> None:
+    h = _operator_harness(mfa_verified=True)
+    _stranger(h, "stranger-a")
+
+    for _ in range(7):
+        with pytest.raises(IdentityNotProvisionedError):
+            h.complete.execute(server_state=_start(h), upstream_code="code", zone="vpn")
+
+    assert [a["action"] for a in h.repo.audit] == ["operator.denied"] * 5
+    assert h.sessions.items == {}
+
+
+def test_the_unlinked_refusal_budget_is_kept_per_identity() -> None:
+    h = _operator_harness(mfa_verified=True)
+    _stranger(h, "stranger-a")
+    for _ in range(5):
+        with pytest.raises(IdentityNotProvisionedError):
+            h.complete.execute(server_state=_start(h), upstream_code="code", zone="vpn")
+    _stranger(h, "stranger-b")
+
+    with pytest.raises(IdentityNotProvisionedError):
+        h.complete.execute(server_state=_start(h), upstream_code="code", zone="vpn")
+
+    assert len(h.repo.audit) == 6
+
+
+def test_an_unlinked_application_sign_in_is_refused_without_an_audit_row() -> None:
+    h = make_harness(mfa_verified=True)
+    _stranger(h, "stranger-a")
+    upstream_url = h.start.execute(
+        app_slug=APP_SLUG,
+        tenant_slug=TENANT_SLUG,
+        redirect_uri=REDIRECT_URI,
+        client_state=client_state(),
+        client_code_challenge=pkce_s256_challenge(client_verifier()),
+        zone="vpn",  # type: ignore[arg-type]
+    )
+    server_state = parse_qs(urlsplit(upstream_url).query)["state"][0]
+
+    with pytest.raises(IdentityNotProvisionedError):
+        h.complete.execute(server_state=server_state, upstream_code="code", zone="vpn")
+
+    assert h.repo.audit == []

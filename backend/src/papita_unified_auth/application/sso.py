@@ -21,6 +21,7 @@ from papita_unified_auth.application.ports import (
     LoginTransaction,
     LoginTransactionStorePort,
     PrincipalView,
+    RefusalAuditBudgetPort,
     RegisteredAppView,
     SignedToken,
     TokenMintPort,
@@ -251,7 +252,7 @@ class StartOperatorSignIn:
 class CompleteCognitoCallback:
     """Verify the upstream login, open a broker session and issue a single-use authorization code."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - keyword-only wiring of the callback's ports, one per collaborator
         self,
         *,
         context: SsoContext,
@@ -259,12 +260,14 @@ class CompleteCognitoCallback:
         upstream: UpstreamOidcPort,
         codes: AuthzCodeStorePort,
         sessions: BrokerSessionPort,
+        refusal_audit: RefusalAuditBudgetPort,
     ) -> None:
         self._context = context
         self._transactions = transactions
         self._upstream = upstream
         self._codes = codes
         self._sessions = sessions
+        self._refusal_audit = refusal_audit
 
     def execute(self, *, server_state: str, upstream_code: str, zone: NetworkZone) -> CallbackOutcome:
         """Complete the login transaction identified by ``server_state``."""
@@ -282,6 +285,8 @@ class CompleteCognitoCallback:
         identity = self._upstream.verify_id_token(id_token, nonce=transaction.upstream_nonce)
         principal = self._context.repository.find_principal_by_identity(identity.issuer, identity.subject)
         if principal is None:
+            if transaction.purpose == OPERATOR_PURPOSE:
+                self._audit_unlinked_operator_refusal(transaction, identity.issuer, identity.subject)
             raise IdentityNotProvisionedError("the identity is not linked to a principal")
         if transaction.purpose == OPERATOR_PURPOSE:
             return self._complete_operator(transaction, principal, identity.mfa_verified)
@@ -324,6 +329,25 @@ class CompleteCognitoCallback:
             session_id=session_id,
         )
 
+    def _audit_unlinked_operator_refusal(
+        self, transaction: LoginTransaction, issuer: str, subject: str
+    ) -> None:
+        """Audit the first few refusals per upstream identity; the refusal itself always happens.
+
+        No principal exists for these identities, so the row carries none. The budget key is the
+        issuer and subject, hashed by the limiter, and the subject is never written to the audit row.
+        """
+        if not self._refusal_audit.allow(f"{issuer}|{subject}"):
+            return
+        self._context.repository.record_audit(
+            tenant_id=SYSTEM_AUDIT_TENANT_ID,
+            principal_id=None,
+            action="operator.denied",
+            target_type=_OPERATOR_TARGET[0],
+            target_id=_OPERATOR_TARGET[1],
+            zone=transaction.zone,
+        )
+
     def _complete_operator(
         self, transaction: LoginTransaction, principal: PrincipalView, mfa_verified: bool
     ) -> CallbackOutcome:
@@ -357,7 +381,12 @@ class CompleteCognitoCallback:
             tenant_id=SYSTEM_AUDIT_TENANT_ID,
             mfa_verified=True,
         )
-        audit("operator.signed_in")
+        try:
+            audit("operator.signed_in")
+        except Exception:
+            # Fail closed: a console session without its sign-in record must not survive.
+            self._sessions.revoke(session_id)
+            raise
         return CallbackOutcome(redirect_url=transaction.client_redirect_uri, session_id=session_id)
 
 

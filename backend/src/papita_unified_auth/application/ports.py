@@ -138,6 +138,14 @@ class BrokerSessionRecord:
     mfa_verified: bool
 
 
+class RefusalAuditBudgetPort(Protocol):
+    """Bounds how many refusals for one upstream identity are written to the audit trail."""
+
+    def allow(self, key: str) -> bool:
+        """``True`` while ``key`` still has audit budget; each call spends one unit."""
+        ...
+
+
 class BrokerSessionPort(Protocol):
     """Fail-closed server-side session store behind ``__Host-pua_sso``."""
 
