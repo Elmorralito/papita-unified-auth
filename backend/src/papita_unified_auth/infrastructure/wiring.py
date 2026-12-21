@@ -46,6 +46,13 @@ from papita_unified_auth.application.sso import (
     SsoContext,
     StartSsoAuthorize,
 )
+from papita_unified_auth.application.tenancy import (
+    CreateTenant,
+    ReadSubscriptions,
+    ReadTenants,
+    SetSubscription,
+    UpdateTenant,
+)
 from papita_unified_auth.infrastructure.clock import SystemClock
 from papita_unified_auth.infrastructure.cognito import build_cognito_upstream
 from papita_unified_auth.infrastructure.cognito_admin import build_cognito_directory
@@ -233,6 +240,11 @@ class AdminServices:
     membership_status: SetMembershipStatus
     principal_status: SetPrincipalStatus
     sign_out: SignOutPrincipal
+    read_tenants: ReadTenants
+    create_tenant: CreateTenant
+    update_tenant: UpdateTenant
+    read_subscriptions: ReadSubscriptions
+    set_subscription: SetSubscription
 
 
 def build_admin_services(
@@ -274,4 +286,9 @@ def build_admin_services(
         membership_status=SetMembershipStatus(context=context),
         principal_status=SetPrincipalStatus(context=context),
         sign_out=SignOutPrincipal(context=context),
+        read_tenants=ReadTenants(context=context),
+        create_tenant=CreateTenant(context=context),
+        update_tenant=UpdateTenant(context=context),
+        read_subscriptions=ReadSubscriptions(context=context),
+        set_subscription=SetSubscription(context=context),
     )

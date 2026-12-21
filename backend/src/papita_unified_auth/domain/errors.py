@@ -113,3 +113,15 @@ class DirectoryUnavailableError(DomainError):
 
 class DirectoryNotConfiguredError(DomainError):
     """Raised when an identity-directory operation is requested but no directory is configured."""
+
+
+class InvalidTenantError(DomainError):
+    """Raised when a tenant slug, display name or update is malformed."""
+
+
+class InvalidSubscriptionError(DomainError):
+    """Raised when a subscription zone ceiling is missing, unknown or outside what the app allows."""
+
+
+class AlreadyExistsError(DomainError):
+    """Raised when a tenant or application is registered under a slug that is already taken."""

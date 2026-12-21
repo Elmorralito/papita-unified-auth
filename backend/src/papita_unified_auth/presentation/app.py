@@ -12,6 +12,7 @@ from sqlalchemy.orm import sessionmaker
 
 from papita_unified_auth import __version__
 from papita_unified_auth.domain.errors import (
+    AlreadyExistsError,
     AppMismatchError,
     AuthorizationCodeInvalidError,
     ChannelPolicyInvalidError,
@@ -25,6 +26,8 @@ from papita_unified_auth.domain.errors import (
     InvalidGrantScopeError,
     InvalidInvitationError,
     InvalidMembershipTransitionError,
+    InvalidSubscriptionError,
+    InvalidTenantError,
     M2MAuthenticationError,
     ManifestBreakingChangeError,
     ManifestUnavailableError,
@@ -53,6 +56,7 @@ from papita_unified_auth.presentation.registry_router import admin_router
 from papita_unified_auth.presentation.registry_router import internal_router as registry_internal_router
 from papita_unified_auth.presentation.routers import router
 from papita_unified_auth.presentation.sso_router import internal_router, public_router, wellknown_router
+from papita_unified_auth.presentation.tenancy_router import tenancy_router
 from papita_unified_auth.settings import AppSettings, get_settings
 
 
@@ -210,6 +214,24 @@ def register_domain_errors(errors: ErrorRegistry) -> ErrorRegistry:
         message="The invitation is invalid.",
     )
     errors.register(
+        InvalidTenantError,
+        http_status=422,
+        code="INVALID_TENANT",
+        message="The tenant slug, name or update is invalid.",
+    )
+    errors.register(
+        InvalidSubscriptionError,
+        http_status=422,
+        code="INVALID_SUBSCRIPTION",
+        message="The subscription is invalid for this application.",
+    )
+    errors.register(
+        AlreadyExistsError,
+        http_status=409,
+        code="ALREADY_EXISTS",
+        message="A resource with this slug already exists.",
+    )
+    errors.register(
         DirectoryUnavailableError,
         http_status=502,
         code="DIRECTORY_UNAVAILABLE",
@@ -251,7 +273,7 @@ def build_app(settings: AppSettings | None = None) -> FastAPI:
 
     app = create_app(
         settings,
-        routers=[router, public_router, wellknown_router, admin_router, governance_router],
+        routers=[router, public_router, wellknown_router, admin_router, governance_router, tenancy_router],
         health=health,
         error_registry=errors,
         version=__version__,

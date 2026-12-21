@@ -13,6 +13,7 @@ from uuid import UUID
 
 from papita.data import TenantSessionFactory
 from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 
 from papita_unified_auth.application.admin_ports import (
     AdminTx,
@@ -22,11 +23,14 @@ from papita_unified_auth.application.admin_ports import (
     ChannelPolicyView,
     LinkedIdentity,
     PrincipalRecord,
+    SubscriptionRecord,
+    TenantRecord,
 )
 from papita_unified_auth.application.ports import TenantView
-from papita_unified_auth.application.registry_ports import MembershipView, SubscribedApp
+from papita_unified_auth.application.registry_ports import AuditEntry, MembershipView, SubscribedApp
 from papita_unified_auth.domain.entities import MembershipKind
-from papita_unified_auth.domain.zones import parse_zone_set
+from papita_unified_auth.domain.errors import AlreadyExistsError
+from papita_unified_auth.domain.zones import NetworkZone, parse_zone_set
 from papita_unified_auth.infrastructure.models import (
     AppRegistrationModel,
     AuditEventModel,
@@ -70,6 +74,10 @@ def _audit_record(row: AuditEventModel) -> AuditRecord:
     )
 
 
+def _tenant_record(row: TenantModel) -> TenantRecord:
+    return TenantRecord(tenant_id=row.id, slug=row.slug, display_name=row.display_name, status=row.status)
+
+
 def _principal_record(row: PrincipalModel) -> PrincipalRecord:
     return PrincipalRecord(
         principal_id=row.id, email=row.primary_email, display_name=row.display_name, status=row.status
@@ -88,6 +96,65 @@ class SqlAdminTx(SqlRegistryTx):
             .order_by(AppRegistrationModel.slug)
         ).all()
         return tuple(SubscribedApp(app_id=row.id, slug=row.slug) for row in rows)
+
+    def subscriptions(self) -> tuple[SubscriptionRecord, ...]:
+        """Every subscription of the tenant, disabled ones included, ordered by application slug."""
+        rows = self._s.execute(
+            select(TenantAppSubscriptionModel, AppRegistrationModel.slug)
+            .join(AppRegistrationModel, AppRegistrationModel.id == TenantAppSubscriptionModel.app_id)
+            .where(TenantAppSubscriptionModel.tenant_id == self._tenant_id)
+            .order_by(AppRegistrationModel.slug)
+        ).all()
+        return tuple(
+            SubscriptionRecord(
+                app_id=subscription.app_id,
+                app_slug=slug,
+                enabled=subscription.enabled,
+                zone_ceiling=parse_zone_set(subscription.zone_ceiling),
+                last_sync_revision=subscription.last_sync_revision,
+            )
+            for subscription, slug in rows
+        )
+
+    def save_subscription(self, app_id: UUID, *, enabled: bool, zone_ceiling: frozenset[NetworkZone]) -> None:
+        """Create the subscription at revision 0 or change its enablement and ceiling."""
+        zones: list[str] = sorted(zone_ceiling)
+        row = self._s.scalars(
+            select(TenantAppSubscriptionModel)
+            .where(
+                TenantAppSubscriptionModel.tenant_id == self._tenant_id,
+                TenantAppSubscriptionModel.app_id == app_id,
+            )
+            .with_for_update()
+        ).one_or_none()
+        if row is None:
+            self._s.add(
+                TenantAppSubscriptionModel(
+                    tenant_id=self._tenant_id,
+                    app_id=app_id,
+                    enabled=enabled,
+                    zone_ceiling=zones,
+                    last_sync_revision=0,
+                )
+            )
+            return
+        row.enabled = enabled
+        row.zone_ceiling = zones
+
+    def tenant_record(self) -> TenantRecord | None:
+        """The tenant this transaction is bound to."""
+        row = self._s.get(TenantModel, self._tenant_id)
+        return None if row is None else _tenant_record(row)
+
+    def update_tenant(self, *, display_name: str | None, status: str | None) -> None:
+        """Change the name and/or status; ``None`` leaves a field alone."""
+        values: dict[str, str] = {}
+        if display_name is not None:
+            values["display_name"] = display_name
+        if status is not None:
+            values["status"] = status
+        if values:
+            self._s.execute(update(TenantModel).where(TenantModel.id == self._tenant_id).values(**values))
 
     def channel_policy(self, membership_id: UUID, app_id: UUID) -> ChannelPolicyView | None:
         """The member's policy for ``app_id``."""
@@ -243,6 +310,38 @@ class SqlAdminStore:
         """Every tenant id."""
         with self._sessions.unscoped_session(reason="administration tenant enumeration") as session:
             return tuple(session.scalars(select(TenantModel.id).order_by(TenantModel.id)))
+
+    def list_tenants(self) -> tuple[TenantRecord, ...]:
+        """Every tenant ordered by slug."""
+        with self._sessions.unscoped_session(reason="administration tenant listing") as session:
+            return tuple(
+                _tenant_record(row) for row in session.scalars(select(TenantModel).order_by(TenantModel.slug))
+            )
+
+    def get_tenant_record(self, tenant_id: UUID) -> TenantRecord | None:
+        """The tenant with its name and status."""
+        with self._sessions.unscoped_session(reason="administration tenant lookup") as session:
+            row = session.get(TenantModel, tenant_id)
+            return None if row is None else _tenant_record(row)
+
+    def create_tenant(
+        self, *, tenant_id: UUID, slug: str, display_name: str, audit: AuditEntry
+    ) -> TenantRecord:
+        """Insert the tenant and its audit event in one transaction scoped to the new tenant."""
+        try:
+            with self._sessions.tenant_session(tenant_id) as session, session.begin():
+                taken = session.scalars(
+                    select(TenantModel.id).where(func.lower(TenantModel.slug) == slug.lower())
+                ).first()
+                if taken is not None:
+                    raise AlreadyExistsError("a tenant with this slug already exists")
+                row = TenantModel(id=tenant_id, slug=slug, display_name=display_name, status="active")
+                session.add(row)
+                session.flush()
+                SqlAdminTx(session, tenant_id).record_audit(audit)
+                return _tenant_record(row)
+        except IntegrityError as exc:
+            raise AlreadyExistsError("a tenant with this slug already exists") from exc
 
     def find_principal_by_email(self, email: str) -> PrincipalRecord | None:
         """Principal by case-insensitive email."""

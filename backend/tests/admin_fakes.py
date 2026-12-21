@@ -18,6 +18,8 @@ from papita_unified_auth.application.admin_ports import (
     ChannelPolicyView,
     LinkedIdentity,
     PrincipalRecord,
+    SubscriptionRecord,
+    TenantRecord,
 )
 from papita_unified_auth.application.ports import ProvisionedIdentity, TenantView
 from papita_unified_auth.application.registry_ports import (
@@ -27,7 +29,7 @@ from papita_unified_auth.application.registry_ports import (
     SubscriptionView,
 )
 from papita_unified_auth.domain.entities import MembershipKind
-from papita_unified_auth.domain.errors import DirectoryUnavailableError
+from papita_unified_auth.domain.errors import AlreadyExistsError, DirectoryUnavailableError
 from papita_unified_auth.domain.zones import NetworkZone
 from registry_fakes import NOW, FakeTx, MemberRow, MutableClock, OutboxRow, TenantState, World
 from sso_fakes import FakeSessions
@@ -55,6 +57,12 @@ class AdminWorld(World):
         self.inactive_tenants: set[UUID] = set()
         self.known_tenants: set[UUID] = set()
         self.slugs: dict[UUID, str] = {}
+        self.names: dict[UUID, tuple[str, str]] = {}  # tenant id -> (slug, display name)
+
+    def tenant_record(self, tenant_id: UUID) -> TenantRecord:
+        slug, name = self.names.get(tenant_id, (f"tenant-{tenant_id.hex[:8]}", "Tenant"))
+        status = "suspended" if tenant_id in self.inactive_tenants else "active"
+        return TenantRecord(tenant_id, slug, name, status)
 
     def tenant(self, tenant_id: UUID) -> AdminTenantState:  # type: ignore[override]
         self.known_tenants.add(tenant_id)
@@ -126,6 +134,44 @@ class FakeAdminTx(FakeTx):
             SubscribedApp(app_id, self.world.slugs.get(app_id, "app")) for app_id in self.state.subscriptions
         ]
         return tuple(sorted(apps, key=lambda app: app.slug))
+
+    def subscriptions(self) -> tuple[SubscriptionRecord, ...]:
+        records = [
+            SubscriptionRecord(
+                app_id=app_id,
+                app_slug=self.world.slugs.get(app_id, "app"),
+                enabled=bool(row[0]),
+                zone_ceiling=self.state.ceilings.get(app_id, frozenset()),
+                last_sync_revision=int(row[1]),
+            )
+            for app_id, row in self.state.subscriptions.items()
+        ]
+        return tuple(sorted(records, key=lambda record: record.app_slug))
+
+    def save_subscription(self, app_id: UUID, *, enabled: bool, zone_ceiling: frozenset[NetworkZone]) -> None:
+        row = self.state.subscriptions.get(app_id)
+        if row is None:
+            self.state.subscriptions[app_id] = [enabled, 0]
+        else:
+            row[0] = enabled
+        self.state.ceilings[app_id] = zone_ceiling
+
+    def tenant_record(self) -> TenantRecord | None:
+        if self.tenant_id not in self.world.known_tenants:
+            return None
+        return self.world.tenant_record(self.tenant_id)
+
+    def update_tenant(self, *, display_name: str | None, status: str | None) -> None:
+        slug, name = self.world.names.get(
+            self.tenant_id, (self.world.tenant_record(self.tenant_id).slug, "Tenant")
+        )
+        if display_name is not None:
+            name = display_name
+        self.world.names[self.tenant_id] = (slug, name)
+        if status == "suspended":
+            self.world.inactive_tenants.add(self.tenant_id)
+        elif status == "active":
+            self.world.inactive_tenants.discard(self.tenant_id)
 
     def channel_policy(self, membership_id: UUID, app_id: UUID) -> ChannelPolicyView | None:
         return self.state.policies.get((membership_id, app_id))
@@ -237,6 +283,24 @@ class FakeAdminStore:
 
     def tenant_ids(self) -> tuple[UUID, ...]:
         return tuple(sorted(self.world.known_tenants))
+
+    def list_tenants(self) -> tuple[TenantRecord, ...]:
+        records = [self.world.tenant_record(tenant_id) for tenant_id in self.world.known_tenants]
+        return tuple(sorted(records, key=lambda record: record.slug))
+
+    def get_tenant_record(self, tenant_id: UUID) -> TenantRecord | None:
+        return self.world.tenant_record(tenant_id) if tenant_id in self.world.known_tenants else None
+
+    def create_tenant(
+        self, *, tenant_id: UUID, slug: str, display_name: str, audit: AuditEntry
+    ) -> TenantRecord:
+        if any(record.slug.lower() == slug.lower() for record in self.list_tenants()):
+            raise AlreadyExistsError("a tenant with this slug already exists")
+        self.world.known_tenants.add(tenant_id)
+        self.world.names[tenant_id] = (slug, display_name)
+        with self.transaction(tenant_id) as tx:
+            tx.record_audit(audit)
+        return self.world.tenant_record(tenant_id)
 
     def find_principal_by_email(self, email: str) -> PrincipalRecord | None:
         return next((p for p in self.world.principals.values() if p.email.lower() == email.lower()), None)

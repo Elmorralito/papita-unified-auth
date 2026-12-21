@@ -20,6 +20,7 @@ from papita_unified_auth.infrastructure.database import TENANCY
 from postgres_support import migrate_fresh_database
 from registry_fakes import NOW, MutableClock
 from registry_sql_scenario import run_registry_scenario, seed
+from tenancy_sql_scenario import run_tenancy_scenario
 
 
 @pytest.mark.postgres
@@ -77,6 +78,7 @@ def test_admin_scenario_on_a_migrated_database(postgres_url: str) -> None:
         ids = seed(sessions, guest_ends_at=NOW + timedelta(days=7))
 
         run_admin_scenario(sessions, ids, MutableClock(NOW))
+        run_tenancy_scenario(sessions, ids, MutableClock(NOW))
 
         # the other tenant cannot read this tenant's channel policies or audit trail
         with sessions.tenant_session(ids.other_tenant_id) as s, s.begin():

@@ -10,7 +10,12 @@ from typing import Any, Protocol
 from uuid import UUID
 
 from papita_unified_auth.application.ports import TenantView
-from papita_unified_auth.application.registry_ports import MembershipView, RegistryTx, SubscribedApp
+from papita_unified_auth.application.registry_ports import (
+    AuditEntry,
+    MembershipView,
+    RegistryTx,
+    SubscribedApp,
+)
 from papita_unified_auth.domain.entities import MembershipKind
 from papita_unified_auth.domain.zones import NetworkZone
 
@@ -83,6 +88,27 @@ class LinkedIdentity:
     subject: str
 
 
+@dataclass(frozen=True, slots=True)
+class TenantRecord:
+    """A tenant organisation as the administration sees it."""
+
+    tenant_id: UUID
+    slug: str
+    display_name: str
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
+class SubscriptionRecord:
+    """A tenant's enablement of one application, with the zone ceiling it grants."""
+
+    app_id: UUID
+    app_slug: str
+    enabled: bool
+    zone_ceiling: frozenset[NetworkZone]
+    last_sync_revision: int
+
+
 # --- ports ------------------------------------------------------------------------------------
 
 
@@ -90,7 +116,23 @@ class AdminTx(RegistryTx, Protocol):
     """Tenant-scoped transaction extended with the administration operations."""
 
     def subscribed_apps(self) -> tuple[SubscribedApp, ...]:
-        """Every application the tenant has enabled, ordered by slug."""
+        """Every application the tenant has a subscription row for, ordered by slug."""
+        ...
+
+    def subscriptions(self) -> tuple[SubscriptionRecord, ...]:
+        """Every subscription of the tenant, disabled ones included, ordered by application slug."""
+        ...
+
+    def save_subscription(self, app_id: UUID, *, enabled: bool, zone_ceiling: frozenset[NetworkZone]) -> None:
+        """Create the subscription (revision 0) or change its enablement and ceiling."""
+        ...
+
+    def tenant_record(self) -> TenantRecord | None:
+        """The tenant this transaction is bound to."""
+        ...
+
+    def update_tenant(self, *, display_name: str | None, status: str | None) -> None:
+        """Change the display name and/or status of the tenant; ``None`` leaves a field alone."""
         ...
 
     def channel_policy(self, membership_id: UUID, app_id: UUID) -> ChannelPolicyView | None:
@@ -144,6 +186,24 @@ class AdminStorePort(Protocol):
 
     def tenant_ids(self) -> tuple[UUID, ...]:
         """Every tenant id, for operations that must visit each tenant."""
+        ...
+
+    def list_tenants(self) -> tuple[TenantRecord, ...]:
+        """Every tenant ordered by slug."""
+        ...
+
+    def get_tenant_record(self, tenant_id: UUID) -> TenantRecord | None:
+        """The tenant with its name and status, if it exists."""
+        ...
+
+    def create_tenant(
+        self, *, tenant_id: UUID, slug: str, display_name: str, audit: AuditEntry
+    ) -> TenantRecord:
+        """Create an ``active`` tenant and write ``audit`` in its scope in the same transaction.
+
+        Raises:
+            AlreadyExistsError: when ``slug`` is taken (compared case-insensitively).
+        """
         ...
 
     def find_principal_by_email(self, email: str) -> PrincipalRecord | None:
