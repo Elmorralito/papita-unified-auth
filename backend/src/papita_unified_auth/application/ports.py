@@ -42,6 +42,10 @@ class IdentityDirectoryPort(Protocol):
         """Re-enable upstream sign-in for ``subject``."""
         ...
 
+    def sign_out(self, *, subject: str) -> None:
+        """Invalidate every upstream session and refresh token of ``subject`` without disabling them."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class UpstreamIdentity:
@@ -144,6 +148,10 @@ class BrokerSessionPort(Protocol):
         """End one session; ``True`` when it existed."""
         ...
 
+    def revoke_all(self, principal_id: UUID) -> int:
+        """End every session of ``principal_id``; returns how many were removed."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class RegisteredAppView:
@@ -171,6 +179,7 @@ class PrincipalView:
 
     principal_id: UUID
     active: bool
+    awaiting_first_sign_in: bool = False
 
 
 class BrokerRepositoryPort(Protocol):
@@ -190,6 +199,14 @@ class BrokerRepositoryPort(Protocol):
 
     def find_principal_by_identity(self, issuer: str, subject: str) -> PrincipalView | None:
         """Principal linked to the upstream ``(issuer, subject)`` pair."""
+        ...
+
+    def activate_first_sign_in(self, *, tenant_id: UUID, principal_id: UUID) -> None:
+        """Turn an invited principal and its invited membership in ``tenant_id`` active.
+
+        Called only after the upstream directory verified the identity, which is the proof that the
+        invited person controls the address. Suspended, disabled or revoked states are never touched.
+        """
         ...
 
     def load_policy(

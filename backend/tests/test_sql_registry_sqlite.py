@@ -17,6 +17,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from admin_sql_scenario import run_admin_scenario
 from papita_unified_auth.infrastructure import models  # noqa: F401 - registers the tables on Base.metadata
 from registry_fakes import NOW, MutableClock
 from registry_sql_scenario import run_registry_scenario, seed
@@ -57,3 +58,9 @@ def test_registry_scenario_runs_on_the_sql_adapters(sessions: SqliteSessions) ->
     ids = seed(sessions, guest_ends_at=NOW + timedelta(days=7))
 
     run_registry_scenario(sessions, ids, MutableClock(NOW))
+
+
+def test_admin_scenario_runs_on_the_sql_adapters(sessions: SqliteSessions) -> None:
+    ids = seed(sessions, guest_ends_at=NOW + timedelta(days=7))
+
+    run_admin_scenario(sessions, ids, MutableClock(NOW), microsecond_timestamps=False)

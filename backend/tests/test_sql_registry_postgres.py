@@ -14,6 +14,7 @@ from sqlalchemy import delete, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
+from admin_sql_scenario import run_admin_scenario
 from papita_unified_auth.infrastructure import models
 from papita_unified_auth.infrastructure.database import TENANCY
 from postgres_support import migrate_fresh_database
@@ -63,5 +64,34 @@ def test_registry_scenario_isolation_and_append_only_manifests(postgres_url: str
         # the audit trail is append-only too
         with sessions.tenant_session(ids.tenant_id) as s, pytest.raises(DBAPIError), s.begin():
             s.execute(text("DELETE FROM audit_event"))
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.postgres
+def test_admin_scenario_on_a_migrated_database(postgres_url: str) -> None:
+    engine = build_engine(postgres_url, application_name="pua-admin-test")
+    try:
+        migrate_fresh_database(engine)
+        sessions = TenantSessionFactory(sessionmaker(engine, expire_on_commit=False), TENANCY)
+        ids = seed(sessions, guest_ends_at=NOW + timedelta(days=7))
+
+        run_admin_scenario(sessions, ids, MutableClock(NOW))
+
+        # the other tenant cannot read this tenant's channel policies or audit trail
+        with sessions.tenant_session(ids.other_tenant_id) as s, s.begin():
+            assert s.scalars(select(models.ChannelAccessPolicyModel)).all() == []
+            assert all(
+                row.tenant_id == ids.other_tenant_id for row in s.scalars(select(models.AuditEventModel))
+            )
+
+        # a tenant session cannot activate another tenant's invitation (row-level security)
+        with sessions.tenant_session(ids.other_tenant_id) as s, s.begin():
+            hit = s.execute(
+                update(models.TenantMembershipModel)
+                .where(models.TenantMembershipModel.tenant_id == ids.tenant_id)
+                .values(status="revoked")
+            )
+            assert hit.rowcount == 0  # type: ignore[attr-defined]
     finally:
         engine.dispose()

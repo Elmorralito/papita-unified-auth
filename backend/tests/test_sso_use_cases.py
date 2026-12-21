@@ -150,6 +150,37 @@ def test_inactive_principal_cannot_sign_in() -> None:
         h.complete.execute(server_state=server_state, upstream_code="upstream-code", zone="public")
 
 
+def test_first_verified_sign_in_activates_an_invited_member_before_the_zone_gate() -> None:
+    h = make_harness(policy=default_policy(membership_active=False))
+    h.repo.awaiting_first_sign_in = True
+    server_state, _ = _authorize(h, zone="public")
+
+    outcome = h.complete.execute(server_state=server_state, upstream_code="upstream-code", zone="public")
+
+    assert h.repo.activations == [(h.repo.tenant_id, h.repo.principal_id)]
+    assert "code=" in outcome.redirect_url
+
+
+def test_an_activated_invitation_is_still_subject_to_the_zone_policy() -> None:
+    h = make_harness(mfa_verified=False, policy=default_policy(membership_active=False))
+    h.repo.awaiting_first_sign_in = True
+    server_state, _ = _authorize(h, zone="vpn")
+
+    with pytest.raises(MfaRequiredForZoneError):
+        h.complete.execute(server_state=server_state, upstream_code="upstream-code", zone="vpn")
+
+    assert h.sessions.items == {}
+
+
+def test_a_signed_in_active_principal_is_not_reactivated() -> None:
+    h = make_harness()
+    server_state, _ = _authorize(h, zone="public")
+
+    h.complete.execute(server_state=server_state, upstream_code="upstream-code", zone="public")
+
+    assert h.repo.activations == []
+
+
 def test_unprovisioned_identity_is_refused() -> None:
     h = make_harness()
     h.upstream.identity = UpstreamIdentity(

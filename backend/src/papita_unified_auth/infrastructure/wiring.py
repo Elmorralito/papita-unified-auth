@@ -6,6 +6,8 @@ starting a flow that cannot finish.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,6 +16,16 @@ from papita.data import TenantSessionFactory
 from papita.redis import FailurePolicy, KeyBuilder, SlidingWindowRateLimiter
 from papita.redis.sessions import RedisSessionStore
 
+from papita_unified_auth.application.admin import (
+    AdminContext,
+    InviteMember,
+    QueryAuditEvents,
+    ReadChannelPolicies,
+    SetChannelPolicy,
+    SetMembershipStatus,
+    SetPrincipalStatus,
+    SignOutPrincipal,
+)
 from papita_unified_auth.application.ports import BrokerRepositoryPort, BrokerSessionPort
 from papita_unified_auth.application.registry import (
     DeactivateCustomRole,
@@ -36,11 +48,13 @@ from papita_unified_auth.application.sso import (
 )
 from papita_unified_auth.infrastructure.clock import SystemClock
 from papita_unified_auth.infrastructure.cognito import build_cognito_upstream
+from papita_unified_auth.infrastructure.cognito_admin import build_cognito_directory
 from papita_unified_auth.infrastructure.redis_sso import (
     RedisAuthzCodeStore,
     RedisBrokerSessionStore,
     RedisLoginTransactionStore,
 )
+from papita_unified_auth.infrastructure.sql_admin import SqlAdminStore
 from papita_unified_auth.infrastructure.sql_broker import SqlBrokerRepository
 from papita_unified_auth.infrastructure.sql_registry import (
     SqlAdminDirectory,
@@ -202,4 +216,62 @@ def build_registry_services(
         define_role=DefineCustomRole(context=context),
         deactivate_role=DeactivateCustomRole(context=context),
         machine_limiter=_limiter(redis_client, keys, "registry-machine", _REGISTRY_LIMIT),
+    )
+
+
+_AUDIT_CURSOR_PURPOSE = b"papita-unified-auth/audit-cursor/v1"
+
+
+@dataclass(frozen=True, slots=True)
+class AdminServices:
+    """Channel policies, audit explorer, invitations and lifecycle for platform operators."""
+
+    set_channel_policy: SetChannelPolicy
+    read_channel_policies: ReadChannelPolicies
+    audit: QueryAuditEvents
+    invite: InviteMember
+    membership_status: SetMembershipStatus
+    principal_status: SetPrincipalStatus
+    sign_out: SignOutPrincipal
+
+
+def build_admin_services(
+    settings: AppSettings, *, sessions: TenantSessionFactory, redis_client: Any
+) -> AdminServices:
+    """Assemble the administration services.
+
+    The identity directory is enabled only when the Cognito user pool is configured; without it
+    invitations answer 503 while everything that needs no upstream call keeps working. Broker
+    sessions share the SSO key space, so revoking here ends a person's SSO sessions.
+    """
+    keys = KeyBuilder(APP_NAME, settings.environment.value)
+    session_store = RedisSessionStore(
+        redis_client,
+        keys,
+        idle_timeout=settings.sso_session_idle_seconds,
+        absolute_timeout=settings.sso_session_absolute_seconds,
+    )
+    directory = (
+        build_cognito_directory(region=settings.cognito_region, user_pool_id=settings.cognito_user_pool_id)
+        if settings.cognito_region and settings.cognito_user_pool_id
+        else None
+    )
+    cursor_key = hmac.new(
+        settings.session_secret.get_secret_value().encode(), _AUDIT_CURSOR_PURPOSE, hashlib.sha256
+    ).digest()
+    context = AdminContext(
+        store=SqlAdminStore(sessions),
+        sessions=RedisBrokerSessionStore(session_store),
+        clock=SystemClock(),
+        cursor_key=cursor_key,
+        directory=directory,
+    )
+    return AdminServices(
+        set_channel_policy=SetChannelPolicy(context=context),
+        read_channel_policies=ReadChannelPolicies(context=context),
+        audit=QueryAuditEvents(context=context),
+        invite=InviteMember(context=context),
+        membership_status=SetMembershipStatus(context=context),
+        principal_status=SetPrincipalStatus(context=context),
+        sign_out=SignOutPrincipal(context=context),
     )

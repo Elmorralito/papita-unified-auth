@@ -10,7 +10,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from papita.data import TenantSessionFactory
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from papita_unified_auth.application.ports import (
     BrokerRepositoryPort,
@@ -90,7 +90,53 @@ class SqlBrokerRepository(BrokerRepositoryPort):
             ).one_or_none()
             if row is None:
                 return None
-            return PrincipalView(principal_id=row.id, active=row.status == "active")
+            return PrincipalView(
+                principal_id=row.id,
+                active=row.status == "active",
+                awaiting_first_sign_in=row.status == "invited",
+            )
+
+    def activate_first_sign_in(self, *, tenant_id: UUID, principal_id: UUID) -> None:
+        """Activate an invited principal and its invited membership; every other state is left alone."""
+        with self._sessions.tenant_session(tenant_id) as session, session.begin():
+            principal_activated = (
+                session.execute(
+                    update(PrincipalModel)
+                    .where(PrincipalModel.id == principal_id, PrincipalModel.status == "invited")
+                    .values(status="active", email_verified=True)
+                    .returning(PrincipalModel.id)
+                ).first()
+                is not None
+            )
+            membership_activated = (
+                session.execute(
+                    update(TenantMembershipModel)
+                    .where(
+                        TenantMembershipModel.tenant_id == tenant_id,
+                        TenantMembershipModel.principal_id == principal_id,
+                        TenantMembershipModel.status == "invited",
+                    )
+                    .values(status="active")
+                    .returning(TenantMembershipModel.id)
+                ).first()
+                is not None
+            )
+            if principal_activated or membership_activated:
+                session.add(
+                    AuditEventModel(
+                        tenant_id=tenant_id,
+                        actor_principal_id=principal_id,
+                        actor_type="principal",
+                        action="principal.first_sign_in",
+                        target_type="principal",
+                        target_id=str(principal_id),
+                        network_zone=None,
+                        metadata_json={
+                            "principal_activated": principal_activated,
+                            "membership_activated": membership_activated,
+                        },
+                    )
+                )
 
     def load_policy(
         self, *, tenant_id: UUID, principal_id: UUID, app: RegisteredAppView

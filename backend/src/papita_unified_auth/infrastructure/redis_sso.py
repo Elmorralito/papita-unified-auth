@@ -193,3 +193,7 @@ class RedisBrokerSessionStore(BrokerSessionPort):
     def revoke(self, session_id: str) -> bool:
         """End the session; ``True`` when it existed."""
         return self._store.revoke(session_id)
+
+    def revoke_all(self, principal_id: UUID) -> int:
+        """End every session of the principal; raises when Redis is unavailable so callers retry."""
+        return self._store.revoke_all(str(principal_id))

@@ -14,12 +14,17 @@ from papita_unified_auth import __version__
 from papita_unified_auth.domain.errors import (
     AppMismatchError,
     AuthorizationCodeInvalidError,
+    ChannelPolicyInvalidError,
     ChannelZoneDeniedError,
     CustomRolesDisabledError,
+    DirectoryNotConfiguredError,
+    DirectoryUnavailableError,
     DomainError,
     IdentityNotProvisionedError,
     InvalidGrantExpiryError,
     InvalidGrantScopeError,
+    InvalidInvitationError,
+    InvalidMembershipTransitionError,
     M2MAuthenticationError,
     ManifestBreakingChangeError,
     ManifestUnavailableError,
@@ -38,7 +43,12 @@ from papita_unified_auth.domain.errors import (
 )
 from papita_unified_auth.infrastructure import health as checks
 from papita_unified_auth.infrastructure.database import TENANCY
-from papita_unified_auth.infrastructure.wiring import build_registry_services, build_sso_services
+from papita_unified_auth.infrastructure.wiring import (
+    build_admin_services,
+    build_registry_services,
+    build_sso_services,
+)
+from papita_unified_auth.presentation.admin_router import governance_router
 from papita_unified_auth.presentation.registry_router import admin_router
 from papita_unified_auth.presentation.registry_router import internal_router as registry_internal_router
 from papita_unified_auth.presentation.routers import router
@@ -181,6 +191,36 @@ def register_domain_errors(errors: ErrorRegistry) -> ErrorRegistry:
         code="NOT_FOUND",
         message="The requested resource does not exist.",
     )
+    errors.register(
+        ChannelPolicyInvalidError,
+        http_status=422,
+        code="CHANNEL_POLICY_INVALID",
+        message="The channel policy exceeds the allowed zones or ticket lifetime.",
+    )
+    errors.register(
+        InvalidMembershipTransitionError,
+        http_status=409,
+        code="INVALID_STATUS_TRANSITION",
+        message="The status change is not an allowed step from the current status.",
+    )
+    errors.register(
+        InvalidInvitationError,
+        http_status=422,
+        code="INVALID_INVITATION",
+        message="The invitation is invalid.",
+    )
+    errors.register(
+        DirectoryUnavailableError,
+        http_status=502,
+        code="DIRECTORY_UNAVAILABLE",
+        message="The identity directory could not complete the request. Retry the same call.",
+    )
+    errors.register(
+        DirectoryNotConfiguredError,
+        http_status=503,
+        code="DIRECTORY_NOT_CONFIGURED",
+        message="No identity directory is configured.",
+    )
     return errors
 
 
@@ -207,10 +247,11 @@ def build_app(settings: AppSettings | None = None) -> FastAPI:
     sessions = TenantSessionFactory(sessionmaker(engine, expire_on_commit=False), TENANCY)
     sso = build_sso_services(settings, sessions=sessions, redis_client=client)
     registry = build_registry_services(settings, sessions=sessions, redis_client=client)
+    admin = build_admin_services(settings, sessions=sessions, redis_client=client)
 
     app = create_app(
         settings,
-        routers=[router, public_router, wellknown_router, admin_router],
+        routers=[router, public_router, wellknown_router, admin_router, governance_router],
         health=health,
         error_registry=errors,
         version=__version__,
@@ -221,4 +262,5 @@ def build_app(settings: AppSettings | None = None) -> FastAPI:
     # None when the broker is not configured; the SSO routes then answer 503.
     app.state.sso = sso
     app.state.registry = registry
+    app.state.admin = admin
     return app

@@ -6,7 +6,7 @@ Key material is generated at run time, so no credential-shaped value is committe
 from __future__ import annotations
 
 import secrets
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -124,6 +124,12 @@ class FakeSessions:
     def revoke(self, session_id: str) -> bool:
         return self.items.pop(session_id, None) is not None
 
+    def revoke_all(self, principal_id: UUID) -> int:
+        doomed = [sid for sid, record in self.items.items() if record.principal_id == principal_id]
+        for session_id in doomed:
+            del self.items[session_id]
+        return len(doomed)
+
 
 class FakeUpstream:
     """Upstream OIDC double that returns a configured identity."""
@@ -153,6 +159,8 @@ class FakeRepository:
     app: RegisteredAppView
     policy: EffectiveZonePolicy
     principal_active: bool = True
+    awaiting_first_sign_in: bool = False
+    activations: list[tuple[UUID, UUID]] = field(default_factory=list)
     audit: list[dict[str, Any]] = field(default_factory=list)
     m2m_hashes: dict[str, str] = field(default_factory=dict)
 
@@ -169,7 +177,16 @@ class FakeRepository:
     def find_principal_by_identity(self, issuer: str, subject: str) -> PrincipalView | None:
         if subject != "sub-1":
             return None
-        return PrincipalView(principal_id=self.principal_id, active=self.principal_active)
+        return PrincipalView(
+            principal_id=self.principal_id,
+            active=self.principal_active and not self.awaiting_first_sign_in,
+            awaiting_first_sign_in=self.awaiting_first_sign_in,
+        )
+
+    def activate_first_sign_in(self, *, tenant_id: UUID, principal_id: UUID) -> None:
+        self.activations.append((tenant_id, principal_id))
+        self.awaiting_first_sign_in = False
+        self.policy = replace(self.policy, membership_active=True)
 
     def load_policy(
         self, *, tenant_id: UUID, principal_id: UUID, app: RegisteredAppView

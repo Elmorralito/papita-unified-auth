@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from papita_unified_auth.application.ports import Clock, RegisteredAppView
 from papita_unified_auth.application.registry_ports import (
+    AppRef,
     AuditEntry,
     CustomRoleUse,
     CustomRoleView,
@@ -143,10 +144,10 @@ def _role_item(role: CustomRoleView) -> CustomRoleSyncItem:
     )
 
 
-def _enqueue_batch(  # noqa: PLR0913 - keyword-only; every value is needed to build one batch
+def enqueue_batch(  # noqa: PLR0913 - keyword-only; every value is needed to build one batch
     tx: RegistryTx,
     *,
-    app: RegisteredAppView,
+    app: AppRef,
     tenant_id: UUID,
     revision: int,
     membership_ids: Collection[UUID],
@@ -300,7 +301,7 @@ class PublishAppManifest:
                     metadata={"migrations": dict(mapping), "sync_revision": revision},
                 )
             )
-            _enqueue_batch(
+            enqueue_batch(
                 tx, app=app, tenant_id=tenant_id, revision=revision, membership_ids=memberships, now=now
             )
 
@@ -424,7 +425,7 @@ class SyncScopeInstances:
                 metadata={"scopes": len(scope_ids), "sync_revision": revision},
             )
         )
-        _enqueue_batch(
+        enqueue_batch(
             tx, app=app, tenant_id=tenant_id, revision=revision, membership_ids=memberships, now=now
         )
 
@@ -487,7 +488,7 @@ class DefineCustomRole:
             revision = tx.bump_revision(app.app_id)
             tx.save_custom_role(app.app_id, candidate)
             _audit_role(tx, actor, "custom_role.defined", candidate, revision)
-            _enqueue_batch(tx, app=app, tenant_id=tenant_id, revision=revision, membership_ids=(), now=now)
+            enqueue_batch(tx, app=app, tenant_id=tenant_id, revision=revision, membership_ids=(), now=now)
             return candidate
 
 
@@ -512,7 +513,7 @@ class DeactivateCustomRole:
             tx.save_custom_role(app.app_id, retired)
             _audit_role(tx, actor, "custom_role.deactivated", retired, revision)
             holders = tx.membership_ids_with_roles(app.app_id, [role_code])
-            _enqueue_batch(
+            enqueue_batch(
                 tx, app=app, tenant_id=tenant_id, revision=revision, membership_ids=holders, now=now
             )
 
@@ -633,7 +634,7 @@ class GrantRole:
                     metadata={"role": role_code, "scoped": scope is not None, "sync_revision": revision},
                 )
             )
-            _enqueue_batch(
+            enqueue_batch(
                 tx, app=app, tenant_id=tenant_id, revision=revision, membership_ids=[membership_id], now=now
             )
             return GrantOutcome(grant_id, revision, changed=True)
@@ -691,7 +692,7 @@ class RevokeGrant:
                     metadata={"role": grant.role_code, "sync_revision": revision},
                 )
             )
-            _enqueue_batch(
+            enqueue_batch(
                 tx,
                 app=app,
                 tenant_id=tenant_id,

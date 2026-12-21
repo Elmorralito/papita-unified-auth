@@ -93,3 +93,23 @@ class InvalidGrantExpiryError(DomainError):
 
 class RegistryEntityNotFoundError(DomainError):
     """Raised when an addressed membership, grant, scope or role does not exist in the tenant."""
+
+
+class ChannelPolicyInvalidError(DomainError):
+    """Raised when a member's channel policy exceeds the zone ceilings or the ticket TTL bounds."""
+
+
+class InvalidMembershipTransitionError(DomainError):
+    """Raised when a membership or principal status change is not an allowed lifecycle step."""
+
+
+class InvalidInvitationError(DomainError):
+    """Raised when an invitation is malformed or lacks the bounded expiry an external member needs."""
+
+
+class DirectoryUnavailableError(DomainError):
+    """Raised when the upstream identity directory rejects or cannot serve an administrative call."""
+
+
+class DirectoryNotConfiguredError(DomainError):
+    """Raised when an identity-directory operation is requested but no directory is configured."""
