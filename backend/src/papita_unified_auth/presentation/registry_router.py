@@ -177,7 +177,7 @@ def authenticate_admin(
 ActorDep = Annotated[Actor, Depends(authenticate_admin)]
 
 
-def _target_app(registry: RegistryServices, app_slug: str) -> RegisteredAppView:
+def target_app(registry: RegistryServices, app_slug: str) -> RegisteredAppView:
     app = registry.repository.get_app_by_slug(app_slug)
     if app is None or not app.active:
         raise RegistryEntityNotFoundError("the application does not exist")
@@ -224,7 +224,7 @@ def grant_role(
 ) -> GrantResponse:
     """Grant a role; granting the same role at the same scope again changes nothing."""
     outcome = registry.grant.execute(
-        app=_target_app(registry, app_slug),
+        app=target_app(registry, app_slug),
         tenant_id=tenant_id,
         membership_id=body.membership_id,
         role_code=body.role_code,
@@ -249,7 +249,7 @@ def revoke_grant(
 ) -> GrantResponse:
     """Revoke a grant; revoking an already revoked grant changes nothing."""
     outcome = registry.revoke.execute(
-        app=_target_app(registry, app_slug), tenant_id=tenant_id, grant_id=grant_id, actor=actor
+        app=target_app(registry, app_slug), tenant_id=tenant_id, grant_id=grant_id, actor=actor
     )
     return _grant_response(outcome)
 
@@ -292,7 +292,7 @@ def define_custom_role(  # noqa: PLR0913, PLR0917 - path ids, body, actor and de
 ) -> CustomRoleResponse:
     """Create or change a custom role; an unchanged definition keeps its version."""
     role = registry.define_role.execute(
-        app=_target_app(registry, app_slug),
+        app=target_app(registry, app_slug),
         tenant_id=tenant_id,
         role_code=role_code,
         display_name=body.display_name,
@@ -323,7 +323,7 @@ def deactivate_custom_role(
 ) -> Response:
     """Retire a custom role; its grants stop being effective at once."""
     registry.deactivate_role.execute(
-        app=_target_app(registry, app_slug), tenant_id=tenant_id, role_code=role_code, actor=actor
+        app=target_app(registry, app_slug), tenant_id=tenant_id, role_code=role_code, actor=actor
     )
     return Response(status_code=204, headers=_NO_STORE)
 
@@ -338,4 +338,4 @@ def admin_grants_snapshot(
 ) -> GrantsSnapshot:
     """What the application should currently believe about the tenant's grants."""
     response.headers.update(_NO_STORE)
-    return registry.snapshot.execute(app=_target_app(registry, app_slug), tenant_id=tenant_id)
+    return registry.snapshot.execute(app=target_app(registry, app_slug), tenant_id=tenant_id)

@@ -42,6 +42,10 @@ class IdentityDirectoryPort(Protocol):
         """Re-enable upstream sign-in for ``subject``."""
         ...
 
+    def sign_out(self, *, subject: str) -> None:
+        """Invalidate every upstream session and refresh token of ``subject`` without disabling them."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class UpstreamIdentity:
@@ -142,6 +146,10 @@ class BrokerSessionPort(Protocol):
 
     def revoke(self, session_id: str) -> bool:
         """End one session; ``True`` when it existed."""
+        ...
+
+    def revoke_all(self, principal_id: UUID) -> int:
+        """End every session of ``principal_id``; returns how many were removed."""
         ...
 
 

@@ -36,6 +36,7 @@ from papita_unified_auth.application.registry_ports import (
 )
 from papita_unified_auth.domain.entities import MembershipKind, RoleSource, ScopeNode
 from papita_unified_auth.domain.registry import ScopeRecord, grant_is_effective
+from papita_unified_auth.domain.zones import parse_zone_set
 from papita_unified_auth.infrastructure.models import (
     OUTBOX_TABLE,
     AppManifestVersionModel,
@@ -243,7 +244,11 @@ class SqlRegistryTx:
         ).one_or_none()
         if row is None:
             return None
-        return SubscriptionView(enabled=row.enabled, last_sync_revision=row.last_sync_revision)
+        return SubscriptionView(
+            enabled=row.enabled,
+            last_sync_revision=row.last_sync_revision,
+            zone_ceiling=parse_zone_set(row.zone_ceiling),
+        )
 
     def bump_revision(self, app_id: UUID) -> int:
         """Atomically advance the counter; concurrent writers queue on the row lock."""

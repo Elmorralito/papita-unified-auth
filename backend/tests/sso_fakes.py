@@ -124,6 +124,12 @@ class FakeSessions:
     def revoke(self, session_id: str) -> bool:
         return self.items.pop(session_id, None) is not None
 
+    def revoke_all(self, principal_id: UUID) -> int:
+        doomed = [sid for sid, record in self.items.items() if record.principal_id == principal_id]
+        for session_id in doomed:
+            del self.items[session_id]
+        return len(doomed)
+
 
 class FakeUpstream:
     """Upstream OIDC double that returns a configured identity."""

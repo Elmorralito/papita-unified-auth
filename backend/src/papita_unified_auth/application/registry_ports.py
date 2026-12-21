@@ -11,6 +11,7 @@ from uuid import UUID
 
 from papita_unified_auth.domain.entities import MembershipKind, RoleSource, ScopeNode
 from papita_unified_auth.domain.registry import ScopeRecord
+from papita_unified_auth.domain.zones import NetworkZone
 
 # --- read models ------------------------------------------------------------------------------
 
@@ -39,6 +40,29 @@ class SubscriptionView:
 
     enabled: bool
     last_sync_revision: int
+    zone_ceiling: frozenset[NetworkZone] = frozenset()
+
+
+class AppRef(Protocol):
+    """Anything that names an application: the id and slug a sync batch needs."""
+
+    @property
+    def app_id(self) -> UUID:
+        """Application id."""
+        ...
+
+    @property
+    def slug(self) -> str:
+        """Application slug."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class SubscribedApp:
+    """An application a tenant is subscribed to."""
+
+    app_id: UUID
+    slug: str
 
 
 @dataclass(frozen=True, slots=True)
