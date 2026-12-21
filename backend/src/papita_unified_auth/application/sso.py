@@ -239,7 +239,11 @@ class CompleteCognitoCallback:
             raise IdentityNotProvisionedError("the identity is not linked to a principal")
         app = self._context.active_app(transaction.app_slug)
 
-        if not principal.active:
+        if principal.awaiting_first_sign_in:
+            self._context.repository.activate_first_sign_in(
+                tenant_id=transaction.tenant_id, principal_id=principal.principal_id
+            )
+        elif not principal.active:
             raise PrincipalInactiveError("the principal is not active")
         # The gate runs before a session exists, so a denied login never leaves session state behind.
         self._context.ticket_ttl(

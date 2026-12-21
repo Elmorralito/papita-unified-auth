@@ -171,6 +171,7 @@ class PrincipalView:
 
     principal_id: UUID
     active: bool
+    awaiting_first_sign_in: bool = False
 
 
 class BrokerRepositoryPort(Protocol):
@@ -190,6 +191,14 @@ class BrokerRepositoryPort(Protocol):
 
     def find_principal_by_identity(self, issuer: str, subject: str) -> PrincipalView | None:
         """Principal linked to the upstream ``(issuer, subject)`` pair."""
+        ...
+
+    def activate_first_sign_in(self, *, tenant_id: UUID, principal_id: UUID) -> None:
+        """Turn an invited principal and its invited membership in ``tenant_id`` active.
+
+        Called only after the upstream directory verified the identity, which is the proof that the
+        invited person controls the address. Suspended, disabled or revoked states are never touched.
+        """
         ...
 
     def load_policy(
