@@ -24,9 +24,9 @@ from papita_unified_auth.application.registry import (
     RevokeGrant,
     SyncScopeInstances,
 )
+from papita_unified_auth.domain.apps import M2M_CREDENTIAL_PREFIX
 from papita_unified_auth.infrastructure.wiring import RegistryServices
 from papita_unified_auth.presentation.app import build_app
-from papita_unified_auth.presentation.machine_auth import M2M_CREDENTIAL_PREFIX
 from papita_unified_auth.presentation.sso_router import SESSION_COOKIE
 from papita_unified_auth.settings import AppSettings
 from registry_fakes import (

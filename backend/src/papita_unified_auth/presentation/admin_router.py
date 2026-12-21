@@ -16,6 +16,7 @@ from papita.web import IdempotencyKey, require_zones
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from papita_unified_auth.application.admin_ports import AuditFilter, AuditRecord, ChannelPolicyView
+from papita_unified_auth.domain.apps import SYSTEM_AUDIT_TENANT_ID
 from papita_unified_auth.domain.entities import MembershipKind
 from papita_unified_auth.infrastructure.wiring import AdminServices
 from papita_unified_auth.presentation.registry_router import (
@@ -193,6 +194,36 @@ def _audit_response(record: AuditRecord) -> AuditEventResponse:
     )
 
 
+def _audit_page(  # noqa: PLR0913 - the filters are the operation's query surface
+    admin: AdminServices,
+    tenant_id: UUID,
+    *,
+    action: str | None,
+    actor_principal_id: UUID | None,
+    target_type: str | None,
+    target_id: str | None,
+    zone: Zone | None,
+    since: AwareDatetime | None,
+    until: AwareDatetime | None,
+    limit: int,
+    cursor: str | None,
+) -> AuditPage:
+    page = admin.audit.execute(
+        tenant_id=tenant_id,
+        audit_filter=AuditFilter(
+            action=action,
+            actor_principal_id=actor_principal_id,
+            target_type=target_type,
+            target_id=target_id,
+            network_zone=zone,
+            since=since,
+            until=until,
+        ),
+        page=PageRequest(limit=limit, cursor=cursor),
+    )
+    return AuditPage(items=[_audit_response(record) for record in page.items], next_cursor=page.next_cursor)
+
+
 @governance_router.get("/tenants/{tenant_id}/audit-events", response_model=AuditPage)
 def list_audit_events(  # noqa: PLR0913, PLR0917 - filters are the operation's query surface
     tenant_id: UUID,
@@ -211,20 +242,51 @@ def list_audit_events(  # noqa: PLR0913, PLR0917 - filters are the operation's q
 ) -> AuditPage:
     """Audit events of the tenant, newest first; follow ``next_cursor`` until it is ``null``."""
     response.headers.update(_NO_STORE)
-    page = admin.audit.execute(
-        tenant_id=tenant_id,
-        audit_filter=AuditFilter(
-            action=action,
-            actor_principal_id=actor_principal_id,
-            target_type=target_type,
-            target_id=target_id,
-            network_zone=zone,
-            since=since,
-            until=until,
-        ),
-        page=PageRequest(limit=limit, cursor=cursor),
+    return _audit_page(
+        admin,
+        tenant_id,
+        action=action,
+        actor_principal_id=actor_principal_id,
+        target_type=target_type,
+        target_id=target_id,
+        zone=zone,
+        since=since,
+        until=until,
+        limit=limit,
+        cursor=cursor,
     )
-    return AuditPage(items=[_audit_response(record) for record in page.items], next_cursor=page.next_cursor)
+
+
+@governance_router.get("/platform/audit-events", response_model=AuditPage)
+def list_platform_audit_events(  # noqa: PLR0913, PLR0917 - filters are the operation's query surface
+    _actor: ActorDep,
+    admin: AdminDep,
+    response: Response,
+    action: Annotated[str | None, Query(pattern=_ACTION_PATTERN)] = None,
+    actor_principal_id: UUID | None = None,
+    target_type: Annotated[str | None, Query(pattern=_TYPE_PATTERN)] = None,
+    target_id: Annotated[str | None, Query(max_length=255)] = None,
+    zone: Zone | None = None,
+    since: AwareDatetime | None = None,
+    until: AwareDatetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: Annotated[str | None, Query(max_length=2048)] = None,
+) -> AuditPage:
+    """Platform-level audit events (application registration, credential rotation), newest first."""
+    response.headers.update(_NO_STORE)
+    return _audit_page(
+        admin,
+        SYSTEM_AUDIT_TENANT_ID,
+        action=action,
+        actor_principal_id=actor_principal_id,
+        target_type=target_type,
+        target_id=target_id,
+        zone=zone,
+        since=since,
+        until=until,
+        limit=limit,
+        cursor=cursor,
+    )
 
 
 # --- invitations and lifecycle ----------------------------------------------------------------

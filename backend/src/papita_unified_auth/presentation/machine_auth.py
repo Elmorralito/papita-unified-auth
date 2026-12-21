@@ -10,9 +10,8 @@ from papita.auth import api_tokens
 from papita.redis import SlidingWindowRateLimiter, raise_if_limited
 
 from papita_unified_auth.application.ports import BrokerRepositoryPort, RegisteredAppView
+from papita_unified_auth.domain.apps import M2M_CREDENTIAL_PREFIX
 from papita_unified_auth.domain.errors import M2MAuthenticationError
-
-M2M_CREDENTIAL_PREFIX = "pua_"
 
 
 def authenticate_machine(

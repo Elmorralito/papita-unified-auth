@@ -125,3 +125,7 @@ class InvalidSubscriptionError(DomainError):
 
 class AlreadyExistsError(DomainError):
     """Raised when a tenant or application is registered under a slug that is already taken."""
+
+
+class InvalidAppError(DomainError):
+    """Raised when an application registration or update breaks a rule (zones, origins, callbacks)."""

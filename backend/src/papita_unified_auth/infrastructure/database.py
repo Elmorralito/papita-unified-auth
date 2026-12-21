@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-from uuid import UUID
-
 from papita.data import TenancyConfig, TenancyMode
 
 TENANCY = TenancyConfig(mode=TenancyMode.MULTI, app_role="papita_auth_app")
 """Runtime role and GUC setting enforced across all Ring 2 tenant-owned tables."""
 
-SYSTEM_AUDIT_TENANT_ID = UUID("00000000-0000-0000-0000-000000000001")
-"""Sentinel tenant ID used to record platform-level audit events without weakening RLS."""
 
 RLS_EXEMPT_TABLES: tuple[str, ...] = ("idempotency_keys", "outbox_events")
 """Framework-managed tables with string ``tenant_id`` keys relayed across tenants."""
