@@ -8,6 +8,8 @@ import hmac
 import re
 from collections.abc import Iterable
 
+from papita_unified_auth.domain.errors import SsoRequestInvalidError
+
 _S256_CHALLENGE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _CODE_VERIFIER = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")
 MFA_AMR_VALUES: frozenset[str] = frozenset({"mfa", "otp", "sms", "hwk", "swk"})
@@ -46,3 +48,28 @@ def session_digest(session_id: str) -> str:
 def mfa_satisfied(authentication_methods: Iterable[str]) -> bool:
     """True when the upstream ``amr`` claim lists a second factor."""
     return any(method in MFA_AMR_VALUES for method in authentication_methods)
+
+
+MAX_RETURN_PATH_LENGTH = 256
+_UNSAFE_PATH = re.compile(r"[\\\x00-\x1f\x7f\s]")
+
+
+def validate_return_path(value: str) -> str:
+    """A same-origin path to land on after the operator console sign-in.
+
+    Only a path that starts with a single ``/`` is accepted: no scheme, no host, no ``//``, no
+    backslash, no whitespace or control characters. Anything else could turn the sign-in into an
+    open redirect.
+
+    Raises:
+        SsoRequestInvalidError: when ``value`` is not such a path.
+    """
+    if (
+        not value.startswith("/")
+        or value.startswith("//")
+        or len(value) > MAX_RETURN_PATH_LENGTH
+        or _UNSAFE_PATH.search(value)
+        or "://" in value
+    ):
+        raise SsoRequestInvalidError("the return path must be a plain path on this site")
+    return value

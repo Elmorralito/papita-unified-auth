@@ -39,6 +39,7 @@ def test_sql_broker_resolves_policy_fails_closed_and_isolates_audit(postgres_url
                     email_verified=True,
                     display_name="Person",
                     status="active",
+                    platform_operator=True,
                 )
             )
             # No ORM relationship links the two, so inserts are not ordered by foreign key.
@@ -97,6 +98,7 @@ def test_sql_broker_resolves_policy_fails_closed_and_isolates_audit(postgres_url
         linked = repo.find_principal_by_identity(ISSUER, "sub-1")
         assert linked is not None
         assert linked.principal_id == principal_id
+        assert linked.platform_operator is True
 
         policy = repo.load_policy(tenant_id=tenant_id, principal_id=principal_id, app=app)
         # The member requires MFA on every zone, so the public check must present a second factor too.

@@ -12,11 +12,13 @@ from uuid import UUID
 from papita_unified_auth.application.ports import TenantView
 from papita_unified_auth.application.registry_ports import (
     AuditEntry,
+    GrantView,
     MembershipView,
     RegistryTx,
     SubscribedApp,
 )
 from papita_unified_auth.domain.entities import MembershipKind
+from papita_unified_auth.domain.registry import ScopeRecord
 from papita_unified_auth.domain.zones import NetworkZone
 
 # --- read models ------------------------------------------------------------------------------
@@ -58,6 +60,7 @@ class AuditFilter:
     target_type: str | None = None
     target_id: str | None = None
     network_zone: str | None = None
+    correlation_id: str | None = None
     since: datetime | None = None
     until: datetime | None = None
 
@@ -109,6 +112,20 @@ class SubscriptionRecord:
     last_sync_revision: int
 
 
+@dataclass(frozen=True, slots=True)
+class MemberRecord:
+    """A tenant member as the directory shows them: the person plus their membership."""
+
+    membership_id: UUID
+    principal_id: UUID
+    email: str
+    display_name: str
+    principal_status: str
+    kind: MembershipKind
+    status: str
+    expires_at: datetime | None
+
+
 # --- ports ------------------------------------------------------------------------------------
 
 
@@ -133,6 +150,18 @@ class AdminTx(RegistryTx, Protocol):
 
     def update_tenant(self, *, display_name: str | None, status: str | None) -> None:
         """Change the display name and/or status of the tenant; ``None`` leaves a field alone."""
+        ...
+
+    def members(self) -> tuple[MemberRecord, ...]:
+        """Every member of the tenant, whatever their status, ordered by email."""
+        ...
+
+    def grants(self, app_id: UUID) -> tuple[GrantView, ...]:
+        """Every non-revoked grant of the tenant for ``app_id`` (expired ones included), oldest first."""
+        ...
+
+    def scopes(self, app_id: UUID) -> tuple[ScopeRecord, ...]:
+        """Every synced scope node of the tenant for ``app_id``, inactive ones included."""
         ...
 
     def channel_policy(self, membership_id: UUID, app_id: UUID) -> ChannelPolicyView | None:

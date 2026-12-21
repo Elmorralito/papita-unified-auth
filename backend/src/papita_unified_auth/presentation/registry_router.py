@@ -9,6 +9,7 @@ Routers validate, authorize, map schemas and call a use case; every rule lives i
 application layer.
 """
 
+import re
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -157,13 +158,30 @@ def pull_grants_snapshot(
 # --- admin: governance ------------------------------------------------------------------------
 
 
+_BEARER_SESSION = re.compile(r"^Bearer ([A-Za-z0-9_-]{16,512})$")
+
+
+def _session_id(request: Request) -> str | None:
+    """The broker session id from the cookie, or from a bearer header the console's BFF forwards.
+
+    The BFF reads the httpOnly cookie server-side and forwards its value as ``Authorization:
+    Bearer``; the id is opaque and is checked against the server-side store either way, so a
+    token that is not a live session id (a machine credential, say) simply finds no session.
+    """
+    cookie = request.cookies.get(SESSION_COOKIE)
+    if cookie:
+        return cookie
+    match = _BEARER_SESSION.fullmatch(request.headers.get("authorization", ""))
+    return None if match is None else match.group(1)
+
+
 def authenticate_admin(
     request: Request,
     sso: SsoDep,
     registry: RegistryDep,
 ) -> Actor:
     """A live, MFA-verified broker session of an active platform operator."""
-    session_id = request.cookies.get(SESSION_COOKIE)
+    session_id = _session_id(request)
     record = None if not session_id else sso.sessions.get_active(session_id)
     if record is None:
         raise SsoSessionInvalidError("no active session")

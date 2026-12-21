@@ -1,4 +1,4 @@
-"""Container entrypoint: ``papita-unified-auth api`` | ``relay`` | ``migrate`` | ``--version``."""
+"""Container entrypoint: ``papita-unified-auth api`` | ``relay`` | ``migrate`` | ``bootstrap-operator``."""
 
 from __future__ import annotations
 
@@ -63,20 +63,69 @@ def _migrate() -> int:
     return 0
 
 
+def _bootstrap_operator(args: argparse.Namespace) -> int:
+    """Create the first platform operator from an email and their Cognito ``sub``."""
+    from papita.data import TenantSessionFactory, build_engine  # noqa: PLC0415
+    from sqlalchemy.exc import IntegrityError  # noqa: PLC0415
+    from sqlalchemy.orm import sessionmaker  # noqa: PLC0415
+
+    from papita_unified_auth.infrastructure.bootstrap import bootstrap_operator  # noqa: PLC0415
+    from papita_unified_auth.infrastructure.database import TENANCY  # noqa: PLC0415
+    from papita_unified_auth.settings import get_settings  # noqa: PLC0415
+
+    settings = get_settings()
+    if not (settings.cognito_region and settings.cognito_user_pool_id):
+        print("PUA_COGNITO_REGION and PUA_COGNITO_USER_POOL_ID must be set", file=sys.stderr)
+        return 2
+    issuer = f"https://cognito-idp.{settings.cognito_region}.amazonaws.com/{settings.cognito_user_pool_id}"
+    engine = build_engine(settings.database_url, application_name=f"{settings.service_name}-bootstrap")
+    sessions = TenantSessionFactory(sessionmaker(engine, expire_on_commit=False), TENANCY)
+    try:
+        principal_id = bootstrap_operator(
+            sessions,
+            email=args.email,
+            display_name=args.display_name or args.email,
+            issuer=issuer,
+            subject=args.subject,
+        )
+    except ValueError as exc:
+        print(f"bootstrap-operator refused: {exc}", file=sys.stderr)
+        return 2
+    except IntegrityError:
+        # The driver message carries the SQL and the email; report only the outcome.
+        print(
+            "bootstrap-operator refused: the operator changed concurrently; re-run to confirm",
+            file=sys.stderr,
+        )
+        return 2
+    finally:
+        engine.dispose()
+    print(f"platform operator ready: {principal_id}")
+    return 0
+
+
 COMMANDS = {
     "api": _api,
     "relay": _relay,
     "migrate": _migrate,
 }
+BOOTSTRAP_OPERATOR = "bootstrap-operator"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one command and return its exit status."""
     parser = argparse.ArgumentParser(prog="papita-unified-auth")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.add_argument("command", choices=sorted(COMMANDS))
+    parser.add_argument("command", choices=sorted([*COMMANDS, BOOTSTRAP_OPERATOR]))
+    parser.add_argument("--email", help="bootstrap-operator: the operator's email")
+    parser.add_argument("--subject", help="bootstrap-operator: the operator's Cognito sub")
+    parser.add_argument("--display-name", help="bootstrap-operator: name shown in the console")
     args = parser.parse_args(argv)
-    return COMMANDS[args.command]()
+    if args.command in COMMANDS:
+        return COMMANDS[args.command]()
+    if not (args.email and args.subject):
+        parser.error("bootstrap-operator needs --email and --subject")
+    return _bootstrap_operator(args)
 
 
 if __name__ == "__main__":

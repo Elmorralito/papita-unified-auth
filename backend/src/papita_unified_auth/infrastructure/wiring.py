@@ -16,6 +16,7 @@ from papita.data import TenantSessionFactory
 from papita.redis import FailurePolicy, KeyBuilder, SlidingWindowRateLimiter
 from papita.redis.sessions import RedisSessionStore
 
+from papita_unified_auth.application.access_views import ReadAccessState, ReadMembers
 from papita_unified_auth.application.admin import (
     AdminContext,
     InviteMember,
@@ -35,6 +36,7 @@ from papita_unified_auth.application.app_admin import (
     SetAppStatus,
     UpdateApp,
 )
+from papita_unified_auth.application.operator import ReadOperator
 from papita_unified_auth.application.ports import BrokerRepositoryPort, BrokerSessionPort
 from papita_unified_auth.application.registry import (
     DeactivateCustomRole,
@@ -53,6 +55,7 @@ from papita_unified_auth.application.sso import (
     LogoutSso,
     RenewChannelTicket,
     SsoContext,
+    StartOperatorSignIn,
     StartSsoAuthorize,
 )
 from papita_unified_auth.application.tenancy import (
@@ -85,6 +88,9 @@ from papita_unified_auth.settings import AppSettings
 APP_NAME = "papita-unified-auth"
 _AUTHORIZE_LIMIT = (30, 60)
 _CALLBACK_LIMIT = (60, 60)
+# Audited refusals per upstream identity: the first five in a rolling day are written, the rest are
+# refused without a row. The refusal itself is never skipped.
+_UNLINKED_REFUSAL_AUDIT = (5, 86_400)
 _TOKEN_LIMIT = (120, 60)
 _REGISTRY_LIMIT = (120, 60)
 
@@ -97,6 +103,7 @@ class SsoServices:
     sessions: BrokerSessionPort
     tokens: TokenService
     start: StartSsoAuthorize
+    start_operator: StartOperatorSignIn
     complete: CompleteCognitoCallback
     exchange: ExchangeSsoCode
     renew: RenewChannelTicket
@@ -156,12 +163,23 @@ def build_sso_services(
         sessions=broker_sessions,
         tokens=token_service,
         start=StartSsoAuthorize(context=context, transactions=transactions, upstream=upstream),
+        start_operator=StartOperatorSignIn(transactions=transactions, upstream=upstream),
         complete=CompleteCognitoCallback(
             context=context,
             transactions=transactions,
             upstream=upstream,
             codes=codes,
             sessions=broker_sessions,
+            refusal_audit=RateLimitedRefusalAuditBudget(
+                SlidingWindowRateLimiter(
+                    redis_client,
+                    keys,
+                    limit=_UNLINKED_REFUSAL_AUDIT[0],
+                    window_seconds=_UNLINKED_REFUSAL_AUDIT[1],
+                    failure_policy=FailurePolicy.OPEN,
+                    name="sso-unlinked-refusal",
+                )
+            ),
         ),
         exchange=ExchangeSsoCode(context=context, codes=codes, sessions=broker_sessions),
         renew=RenewChannelTicket(context=context, sessions=broker_sessions),
@@ -178,6 +196,21 @@ def _require[T](value: T | None, name: str) -> T:
     if value is None:
         raise ValueError(f"{name} is required when single sign-on is configured")
     return value
+
+
+class RateLimitedRefusalAuditBudget:
+    """The refusal-audit budget on the papita sliding-window limiter.
+
+    It opens when Redis is unreachable, so a Redis outage can only add audit rows, never hide one
+    or change the refusal. The key is hashed by the limiter.
+    """
+
+    def __init__(self, limiter: SlidingWindowRateLimiter) -> None:
+        self._limiter = limiter
+
+    def allow(self, key: str) -> bool:
+        """Spend one unit of ``key``'s budget; ``True`` while it still has room."""
+        return self._limiter.hit(key).allowed
 
 
 def _limiter(
@@ -256,6 +289,9 @@ class AdminServices:
     update_tenant: UpdateTenant
     read_subscriptions: ReadSubscriptions
     set_subscription: SetSubscription
+    read_operator: ReadOperator
+    read_members: ReadMembers
+    read_access: ReadAccessState
     read_apps: ReadApps
     register_app: RegisterApp
     update_app: UpdateApp
@@ -309,6 +345,9 @@ def build_admin_services(
         update_tenant=UpdateTenant(context=context),
         read_subscriptions=ReadSubscriptions(context=context),
         set_subscription=SetSubscription(context=context),
+        read_operator=ReadOperator(context=context),
+        read_members=ReadMembers(context=context),
+        read_access=ReadAccessState(context=context),
         read_apps=ReadApps(context=apps),
         register_app=RegisterApp(context=apps),
         update_app=UpdateApp(context=apps),

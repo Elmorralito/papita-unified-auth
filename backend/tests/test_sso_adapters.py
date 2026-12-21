@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
@@ -50,7 +51,17 @@ def test_login_transaction_is_single_use_and_its_key_is_a_digest() -> None:
     assert consumed is not None
     assert consumed.app_slug == "piggies"
     assert consumed.zone == "vpn"
+    assert consumed.purpose == "app"
     assert store.consume(state) is None
+
+
+def test_the_operator_purpose_survives_the_round_trip() -> None:
+    store = RedisLoginTransactionStore(FakeRedis(), _keys())
+
+    state = store.issue(replace(_transaction(), purpose="operator"))
+
+    consumed = store.consume(state)
+    assert consumed is not None and consumed.purpose == "operator"
 
 
 def test_login_transaction_rejects_malformed_state_without_touching_redis() -> None:
