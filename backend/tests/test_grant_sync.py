@@ -155,7 +155,7 @@ def test_only_https_webhooks_are_called_and_a_missing_webhook_fails() -> None:
     "bad_url",
     [
         "https://127.0.0.1/hook",
-        "https://10.0.0.5/hook",
+        "https://10.0.0.5/hook",  # papita: allow-secret
         "https://169.254.169.254/latest",
         "https://[::ffff:169.254.169.254]/hook",
         "https://localhost/hook",
