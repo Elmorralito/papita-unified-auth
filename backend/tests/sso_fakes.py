@@ -357,6 +357,7 @@ def make_services(h: Harness) -> SsoServices:
         logout=h.logout,
         authorize_limiter=AllowAllLimiter(),  # type: ignore[arg-type]
         callback_limiter=AllowAllLimiter(),  # type: ignore[arg-type]
+        logout_limiter=AllowAllLimiter(),  # type: ignore[arg-type]
         token_limiter=AllowAllLimiter(),  # type: ignore[arg-type]
         session_cookie_max_age=3600,
     )

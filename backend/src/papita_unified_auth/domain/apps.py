@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -88,11 +89,60 @@ def normalize_callback(value: str) -> tuple[str, str]:
     return origin, origin + path
 
 
+BLOCKED_WEBHOOK_HOSTS = frozenset(
+    {
+        "localhost",
+        "host.docker.internal",
+        "metadata.google.internal",
+        "metadata.goog",
+        "metadata",
+        "instance-data",
+    }
+)
+LOCAL_WEBHOOK_SUFFIXES = (".local", ".internal", ".lan")
+
+
+def is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Return True only when ``ip`` is globally routable (unwrapping IPv4-mapped IPv6)."""
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return not (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_unspecified
+        or ip.is_reserved
+    )
+
+
+def is_blocked_webhook_host(host: str) -> bool:
+    """Return True when ``host`` names a metadata/local target (normalizing trailing dots)."""
+    normalized = host.strip().lower().rstrip(".")
+    return (
+        not normalized or normalized in BLOCKED_WEBHOOK_HOSTS or normalized.endswith(LOCAL_WEBHOOK_SUFFIXES)
+    )
+
+
+def _reject_non_public_webhook_host(origin: str) -> None:
+    """Pure check refusing metadata/local hostnames and non-public IP literals."""
+    host = (urlsplit(origin).hostname or "").strip().lower().rstrip(".")
+    if is_blocked_webhook_host(host):
+        raise InvalidAppError("the sync webhook must target a public host")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return
+    if not is_public_ip(ip):
+        raise InvalidAppError("the sync webhook must target a public IP address")
+
+
 def normalize_webhook(value: str) -> str:
-    """The sync webhook is an https URL without credentials, query or fragment."""
+    """The sync webhook is a public https URL without credentials, query or fragment."""
     origin, path, query = _https_parts(value, what="the sync webhook")
     if query:
         raise InvalidAppError("the sync webhook must not have a query")
+    _reject_non_public_webhook_host(origin)
     return origin + path
 
 
