@@ -15,6 +15,8 @@ from sqlalchemy import create_engine, insert, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from papita_unified_auth.domain.apps import normalize_webhook
+from papita_unified_auth.domain.errors import InvalidAppError
 from papita_unified_auth.infrastructure.grant_sync import (
     IDEMPOTENCY_HEADER,
     SIGNATURE_HEADER,
@@ -65,6 +67,15 @@ def _publisher(handler: Any, directory: Directory | None = None) -> HttpGrantSyn
         master_secret=MASTER,
         clock=MutableClock(NOW),
         client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolve test hostnames to a public IP so unit tests never perform real DNS."""
+    monkeypatch.setattr(
+        "papita_unified_auth.infrastructure.grant_sync.socket.getaddrinfo",
+        lambda host, port, type=0: [(2, 1, 6, "", ("93.184.216.34", 0))],
     )
 
 
@@ -138,6 +149,50 @@ def test_only_https_webhooks_are_called_and_a_missing_webhook_fails() -> None:
         _publisher(handler, Directory("http://piggies.example.com/hook"))(_event())
     with pytest.raises(GrantSyncDeliveryError, match="no sync webhook"):
         _publisher(handler, Directory(None))(_event())
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://127.0.0.1/hook",
+        "https://10.0.0.5/hook",  # papita: allow-secret
+        "https://169.254.169.254/latest",
+        "https://[::ffff:169.254.169.254]/hook",
+        "https://localhost/hook",
+        "https://localhost./hook",
+        "https://metadata.google.internal/hook",
+        "https://metadata.google.internal./hook",
+        "https://internal.service.local/hook",
+        "https://internal.service.local./hook",
+    ],
+)
+def test_ssrf_targets_are_refused_in_domain_and_publisher(bad_url: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover - must not be reached
+        raise AssertionError("no request expected")
+
+    with pytest.raises(InvalidAppError):
+        normalize_webhook(bad_url)
+    with pytest.raises(GrantSyncDeliveryError, match="not permitted"):
+        _publisher(handler, Directory(bad_url))(_event())
+
+
+def test_dns_rebinding_and_unresolved_hosts_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover - must not be reached
+        raise AssertionError("no request expected")
+
+    monkeypatch.setattr(
+        "papita_unified_auth.infrastructure.grant_sync.socket.getaddrinfo",
+        lambda host, port, type=0: [(2, 1, 6, "", ("169.254.169.254", 0))],
+    )
+    with pytest.raises(GrantSyncDeliveryError, match="not permitted"):
+        _publisher(handler)(_event())
+
+    def _fail_dns(host: str, port: Any, type: int = 0) -> Any:
+        raise OSError("NXDOMAIN")
+
+    monkeypatch.setattr("papita_unified_auth.infrastructure.grant_sync.socket.getaddrinfo", _fail_dns)
+    with pytest.raises(GrantSyncDeliveryError, match="could not be resolved"):
+        _publisher(handler)(_event())
 
 
 def test_an_unknown_topic_is_refused() -> None:

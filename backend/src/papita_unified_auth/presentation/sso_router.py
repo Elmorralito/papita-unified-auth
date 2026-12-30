@@ -122,9 +122,11 @@ def cognito_callback(
 def logout(
     request: Request,
     sso: SsoDep,
+    ip: ClientIpDep,
     _idempotency_key: IdempotencyKey,
 ) -> Response:
     """End the broker session behind the cookie and clear it."""
+    raise_if_limited(sso.logout_limiter.hit(ip or "unknown"))
     session_id = request.cookies.get(SESSION_COOKIE)
     if session_id:
         sso.logout.execute(broker_session_id=session_id)

@@ -88,6 +88,7 @@ from papita_unified_auth.settings import AppSettings
 APP_NAME = "papita-unified-auth"
 _AUTHORIZE_LIMIT = (30, 60)
 _CALLBACK_LIMIT = (60, 60)
+_LOGOUT_LIMIT = (60, 60)
 # Audited refusals per upstream identity: the first five in a rolling day are written, the rest are
 # refused without a row. The refusal itself is never skipped.
 _UNLINKED_REFUSAL_AUDIT = (5, 86_400)
@@ -110,6 +111,7 @@ class SsoServices:
     logout: LogoutSso
     authorize_limiter: SlidingWindowRateLimiter
     callback_limiter: SlidingWindowRateLimiter
+    logout_limiter: SlidingWindowRateLimiter
     token_limiter: SlidingWindowRateLimiter
     session_cookie_max_age: int
 
@@ -186,6 +188,7 @@ def build_sso_services(
         logout=LogoutSso(sessions=broker_sessions),
         authorize_limiter=_limiter(redis_client, keys, "sso-authorize", _AUTHORIZE_LIMIT),
         callback_limiter=_limiter(redis_client, keys, "sso-callback", _CALLBACK_LIMIT),
+        logout_limiter=_limiter(redis_client, keys, "sso-logout", _LOGOUT_LIMIT),
         token_limiter=_limiter(redis_client, keys, "sso-token", _TOKEN_LIMIT),
         session_cookie_max_age=settings.sso_session_idle_seconds,
     )
