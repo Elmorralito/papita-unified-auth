@@ -179,6 +179,60 @@ def test_tenant_admin_manages_own_tenant_and_is_refused_everywhere_else(settings
     assert any(item["actor_type"] == "tenant_admin" for item in audit.json()["items"])
 
 
+def test_tenant_admin_manifest_reads_require_subscription(settings: AppSettings) -> None:
+    from test_apps_routes import BODY  # noqa: PLC0415
+
+    rig = build_rig(settings, zone="vpn")
+    app_slug = rig.sso.repo.app.slug
+    op_headers = rig.headers(operator=True)
+    assert rig.client.post(f"{ADMIN}/apps", json=BODY, headers=op_headers).status_code == 201
+    other_body = BODY | {
+        "slug": "unsubscribed-app",
+        "display_name": "Other App",
+    }
+    assert (
+        rig.client.post(f"{ADMIN}/apps", json=other_body, headers=rig.headers(operator=True)).status_code
+        == 201
+    )
+
+    ta_member = rig.admin.world.add_person(rig.tenant_id, email="ta@example.com", tenant_admin=True)
+    ta_headers = rig.headers(
+        operator=False,
+        tenant_admin_for=frozenset({rig.tenant_id}),
+        principal_id=ta_member.principal_id,
+    )
+
+    rig.apps.store.publish(
+        "unsubscribed-app",
+        manifest_payload(app_slug="unsubscribed-app", display_name="Other App"),
+    )
+    unsub_calls = (
+        rig.client.get(f"{ADMIN}/apps/unsubscribed-app/manifest", headers=ta_headers),
+        rig.client.get(f"{ADMIN}/apps/unsubscribed-app/manifests", headers=ta_headers),
+        rig.client.get(f"{ADMIN}/apps/unsubscribed-app/manifests/1", headers=ta_headers),
+        rig.client.get(
+            f"{ADMIN}/apps/unsubscribed-app/manifests/diff?from_version=1&to_version=1",
+            headers=ta_headers,
+        ),
+    )
+    for resp in unsub_calls:
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["error"]["error_code"] == "ADMIN_FORBIDDEN"
+
+    # Subscribed app manifest reads succeed for the tenant_admin
+    rig.apps.store.publish(app_slug, manifest_payload(app_slug=app_slug, display_name="Piggies"))
+    assert rig.client.get(f"{ADMIN}/apps/{app_slug}/manifest", headers=ta_headers).status_code == 200
+    assert rig.client.get(f"{ADMIN}/apps/{app_slug}/manifests", headers=ta_headers).status_code == 200
+    assert rig.client.get(f"{ADMIN}/apps/{app_slug}/manifests/1", headers=ta_headers).status_code == 200
+    assert (
+        rig.client.get(
+            f"{ADMIN}/apps/{app_slug}/manifests/diff?from_version=1&to_version=1",
+            headers=ta_headers,
+        ).status_code
+        == 200
+    )
+
+
 def test_tenant_admin_requires_mfa_and_private_zone_and_can_sign_in_to_console(
     settings: AppSettings,
 ) -> None:

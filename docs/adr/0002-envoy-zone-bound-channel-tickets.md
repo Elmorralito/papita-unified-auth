@@ -23,7 +23,7 @@ Separate the **Slow Control Plane** (`~0.1%` of requests: login and 15-minute si
 1. **Envoy Gateway is always Hop #1:**
    - Terminates TLS, enforces `X-Origin-Verify` (on `public`) and `BackendTrafficPolicy` rate limits, strips any client-supplied `X-Papita-*` headers, and stamps `X-Papita-Zone: public | vpn | lan` strictly per physical listener.
 2. **Purpose-Scoped Asymmetric `channel` Ticket (`__Host-papita_ch`):**
-   - `papita-unified-auth` signs a `15-minute` (`900s` max) `ES256` (ECDSA P-256) JWT using `papita.auth.TokenService` (`purpose="channel"`, `aud="papita.channel"`) containing:
+   - `papita-unified-auth` signs a `15-minute` (`900s` max) `ES256` (ECDSA P-256) JWT using `papita.auth.TokenService` (`purpose="channel"`, `aud="papita-channel"`) containing:
      - `sub`: canonical `principal.id`
      - `pur`: `"channel"`
      - `app`: `<app_slug>` (for example `"piggies-vetpharma"`, `"save-ma-money"`)

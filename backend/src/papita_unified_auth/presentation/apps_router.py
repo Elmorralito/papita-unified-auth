@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from fastapi import Path as PathParam
+from papita.core.errors import ForbiddenError
 from papita.web import IdempotencyKey, require_zones
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -20,6 +21,8 @@ from papita_unified_auth.application.app_admin import (
     RoleChange,
 )
 from papita_unified_auth.application.app_admin_ports import AppRecord, ManifestHistoryItem
+from papita_unified_auth.application.registry import Actor
+from papita_unified_auth.infrastructure.wiring import AdminServices
 from papita_unified_auth.presentation.admin_router import AdminDep
 from papita_unified_auth.presentation.registry_router import (
     ActorDep,
@@ -307,11 +310,22 @@ def rotate_credential(
     return _credential_response(admin.rotate_credential.execute(slug=app_slug, actor=actor))
 
 
+def _require_manifest_access(actor: Actor, admin: AdminServices, app_slug: str) -> None:
+    """Allow platform operators everywhere; restrict ``tenant_admin`` to subscribed apps."""
+    if actor.is_platform_operator:
+        return
+    for tenant_id in sorted(actor.administered_tenant_ids):
+        if any(sub.app_slug == app_slug for sub in admin.read_subscriptions.all(tenant_id)):
+            return
+    raise ForbiddenError("not authorized to inspect this application's manifest", code="ADMIN_FORBIDDEN")
+
+
 @apps_router.get("/apps/{app_slug}/manifests", response_model=ManifestHistoryResponse)
 def list_manifests(
-    app_slug: AppSlug, _actor: ActorDep, admin: AdminDep, response: Response
+    app_slug: AppSlug, actor: ActorDep, admin: AdminDep, response: Response
 ) -> ManifestHistoryResponse:
     """Manifest versions the application published, oldest first."""
+    _require_manifest_access(actor, admin, app_slug)
     response.headers.update(_NO_STORE)
     return ManifestHistoryResponse(
         items=[_version_response(item) for item in admin.read_manifests.history(app_slug)]
@@ -319,15 +333,16 @@ def list_manifests(
 
 
 @apps_router.get("/apps/{app_slug}/manifests/diff", response_model=ManifestDiffResponse)
-def diff_manifests(
+def diff_manifests(  # noqa: PLR0913, PLR0917 - path, query and dependency args of one route
     app_slug: AppSlug,
-    _actor: ActorDep,
+    actor: ActorDep,
     admin: AdminDep,
     response: Response,
     from_version: Annotated[int, Query(ge=1)],
     to_version: Annotated[int, Query(ge=1)],
 ) -> ManifestDiffResponse:
     """Permissions, built-in roles and scope types that differ between two versions."""
+    _require_manifest_access(actor, admin, app_slug)
     response.headers.update(_NO_STORE)
     return _diff_response(
         admin.read_manifests.diff(app_slug, from_version=from_version, to_version=to_version)
@@ -346,9 +361,10 @@ def _document_response(document: ManifestDocument) -> ManifestDocumentResponse:
 
 @apps_router.get("/apps/{app_slug}/manifest", response_model=ManifestDocumentResponse)
 def get_active_manifest(
-    app_slug: AppSlug, _actor: ActorDep, admin: AdminDep, response: Response
+    app_slug: AppSlug, actor: ActorDep, admin: AdminDep, response: Response
 ) -> ManifestDocumentResponse:
     """The manifest currently in force: modules, permissions, roles and scope types."""
+    _require_manifest_access(actor, admin, app_slug)
     response.headers.update(_NO_STORE)
     return _document_response(admin.read_manifests.document(app_slug))
 
@@ -357,10 +373,11 @@ def get_active_manifest(
 def get_manifest_version(
     app_slug: AppSlug,
     version_number: Annotated[int, PathParam(ge=1)],
-    _actor: ActorDep,
+    actor: ActorDep,
     admin: AdminDep,
     response: Response,
 ) -> ManifestDocumentResponse:
     """One stored manifest version with its payload."""
+    _require_manifest_access(actor, admin, app_slug)
     response.headers.update(_NO_STORE)
     return _document_response(admin.read_manifests.document(app_slug, version_number))
