@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from functools import lru_cache
 
 from papita.core import PlatformSettings
 from papita.core.settings import require_secret
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import SettingsConfigDict
+
+from papita_unified_auth.domain.apps import parse_webhook_allowlist
 
 
 class AppSettings(PlatformSettings):
@@ -38,6 +41,14 @@ class AppSettings(PlatformSettings):
     # Grant sync: the master secret every per-application webhook key is derived from. Unset
     # means the relay worker refuses to start; the API still records batches in the outbox.
     grant_sync_signing_secret: SecretStr | None = Field(default=None, repr=False)
+    webhook_allowed_cidrs: tuple[str, ...] = Field(
+        default=(),
+        description="Operator-allowlisted CIDRs for private/Tailnet/LAN grant-sync webhooks",
+    )
+    webhook_allowed_suffixes: tuple[str, ...] = Field(
+        default=(),
+        description="Operator-allowlisted hostname suffixes (e.g. .svc.cluster.local) for webhooks",
+    )
 
     @property
     def sso_configured(self) -> bool:
@@ -66,6 +77,31 @@ class AppSettings(PlatformSettings):
     def _grant_sync_secret(cls, value: SecretStr | None) -> SecretStr | None:
         """When present it must be a real secret; absent is allowed (the relay then cannot run)."""
         return None if value is None else require_secret(value, name="grant_sync_signing_secret")
+
+    @field_validator("webhook_allowed_cidrs", "webhook_allowed_suffixes", mode="before")
+    @classmethod
+    def _split_csv_tuple(cls, value: object) -> object:
+        """Accept comma-separated strings or JSON arrays in addition to Python sequences."""
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return ()
+            if stripped.startswith("["):
+                parsed = json.loads(stripped)
+                if not isinstance(parsed, list):
+                    raise ValueError("allowlist JSON value must be a list of strings")
+                return tuple(str(item).strip() for item in parsed if str(item).strip())
+            return tuple(item.strip() for item in stripped.split(",") if item.strip())
+        return value
+
+    @model_validator(mode="after")
+    def _validate_webhook_allowlist(self) -> AppSettings:
+        """Fail fast at settings load when operator webhook allowlists are malformed."""
+        parse_webhook_allowlist(
+            cidrs=self.webhook_allowed_cidrs,
+            suffixes=self.webhook_allowed_suffixes,
+        )
+        return self
 
 
 @lru_cache(maxsize=1)

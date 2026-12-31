@@ -31,7 +31,7 @@ concurrency:
 jobs:
   release:
     name: release
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-release.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-release.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions:
       contents: write
       actions: read
@@ -52,7 +52,7 @@ jobs:
     name: publish
     needs: release
     if: needs.release.outputs.released == 'true'
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-container-publish.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-container-publish.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions:
       contents: read
       packages: write
@@ -71,7 +71,7 @@ jobs:
   promote-preprod:
     name: promote preprod
     needs: [release, publish]
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions:
       contents: write
       pull-requests: write
@@ -82,6 +82,7 @@ jobs:
       pins-file: deploy/chart/values.preprod.image.yaml
       pins: |
         components.api.image=${{ needs.release.outputs.version }}@${{ fromJSON(needs.publish.outputs.digests)['papita-unified-auth-api'] }}
+        components.relay.image=${{ needs.release.outputs.version }}@${{ fromJSON(needs.publish.outputs.digests)['papita-unified-auth-api'] }}
         components.web.image=${{ needs.release.outputs.version }}@${{ fromJSON(needs.publish.outputs.digests)['papita-unified-auth-web'] }}
       record-on-main: none
       app-client-id: ${{ vars.GITOPS_APP_CLIENT_ID }}
@@ -91,7 +92,7 @@ jobs:
   sync-preprod:
     name: sync preprod
     needs: promote-preprod
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-argocd-sync.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-argocd-sync.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions: {}
     with:
       environment: preprod
@@ -102,7 +103,7 @@ jobs:
   smoke-preprod:
     name: smoke preprod
     needs: sync-preprod
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions: {}
     with:
       urls: ${{ vars.PREPROD_SMOKE_URLS }}
@@ -111,7 +112,7 @@ jobs:
   promote-prod:
     name: promote prod
     needs: [release, publish, smoke-preprod]
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions:
       contents: write
       pull-requests: write
@@ -122,6 +123,7 @@ jobs:
       pins-file: deploy/chart/values.prod.image.yaml
       pins: |
         components.api.image=${{ needs.release.outputs.version }}@${{ fromJSON(needs.publish.outputs.digests)['papita-unified-auth-api'] }}
+        components.relay.image=${{ needs.release.outputs.version }}@${{ fromJSON(needs.publish.outputs.digests)['papita-unified-auth-api'] }}
         components.web.image=${{ needs.release.outputs.version }}@${{ fromJSON(needs.publish.outputs.digests)['papita-unified-auth-web'] }}
       record-on-main: pull-request
       app-client-id: ${{ vars.GITOPS_APP_CLIENT_ID }}
@@ -131,7 +133,7 @@ jobs:
   sync-prod:
     name: sync prod
     needs: promote-prod
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-argocd-sync.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-argocd-sync.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions: {}
     with:
       environment: prod
@@ -142,7 +144,7 @@ jobs:
   smoke-prod:
     name: smoke prod
     needs: sync-prod
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions: {}
     with:
       urls: ${{ vars.PROD_SMOKE_URLS }}

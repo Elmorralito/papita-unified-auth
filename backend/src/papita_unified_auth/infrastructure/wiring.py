@@ -65,6 +65,7 @@ from papita_unified_auth.application.tenancy import (
     SetSubscription,
     UpdateTenant,
 )
+from papita_unified_auth.domain.apps import parse_webhook_allowlist
 from papita_unified_auth.infrastructure.clock import SystemClock
 from papita_unified_auth.infrastructure.cognito import build_cognito_upstream
 from papita_unified_auth.infrastructure.cognito_admin import build_cognito_directory
@@ -334,7 +335,15 @@ def build_admin_services(
         cursor_key=cursor_key,
         directory=directory,
     )
-    apps = AppAdminContext(store=SqlAppAdminStore(sessions), minter=ApiTokenMinter())
+    webhook_allowlist = parse_webhook_allowlist(
+        cidrs=settings.webhook_allowed_cidrs,
+        suffixes=settings.webhook_allowed_suffixes,
+    )
+    apps = AppAdminContext(
+        store=SqlAppAdminStore(sessions),
+        minter=ApiTokenMinter(),
+        webhook_allowlist=webhook_allowlist,
+    )
     return AdminServices(
         set_channel_policy=SetChannelPolicy(context=context),
         read_channel_policies=ReadChannelPolicies(context=context),

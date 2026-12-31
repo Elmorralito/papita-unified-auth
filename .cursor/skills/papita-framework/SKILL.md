@@ -37,6 +37,8 @@ humans approve anything destructive, irreversible or shared.
 | `papita.core` | Settings guards, error envelope and registry, context, redacting logs, cursors, search | [references/core.md](references/core.md) |
 | `papita.web` | FastAPI app factory, security middleware, envelope handlers, health, metrics | [references/web.md](references/web.md) |
 | `papita.data` | SQLAlchemy base and mixins, RLS tenancy, unit of work, migrations, idempotency, outbox | [references/data.md](references/data.md) |
+| `papita.auth` | Purpose-scoped tokens, OIDC verification, API tokens, passwords, live-grant RBAC | [references/auth.md](references/auth.md) |
+| `papita.redis` | Key builder, versioned cache, rate limiter, idempotency store, fail-closed sessions | [references/redis.md](references/redis.md) |
 | `papita.testing` | Architecture, RLS-coverage and route-policy assertions; pytest fixtures | [references/testing.md](references/testing.md) |
 | `papita CLI` | doctor secrets/project, hub-snippets, gitops pin/check-commit, versions, release, agents | [references/cli.md](references/cli.md) |
 | `Versioning and releases` | One SemVer line, Conventional Commits, papita release, the release workflow | [references/release.md](references/release.md) |

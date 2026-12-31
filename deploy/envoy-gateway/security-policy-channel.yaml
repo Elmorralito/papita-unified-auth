@@ -1,0 +1,50 @@
+# Reference Envoy Gateway SecurityPolicy enforcing 15-minute ES256 __Host-papita_ch channel
+# tickets on protected downstream application HTTPRoutes (ADR-0002).
+# Replace <app-slug>, <listener-zone>, and targetRefs with each onboarded application's route.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: papita-channel-ticket-public
+  namespace: papita-unified-auth
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: example-app-public
+  jwt:
+    providers:
+      - name: papita-channel
+        issuer: https://sso.example.com
+        audiences:
+          - papita.channel
+        remoteJWKS:
+          uri: http://papita-unified-auth-api.papita-unified-auth.svc.cluster.local:8000/api/.well-known/jwks.json
+          cacheDuration: 300s
+        extractFrom:
+          cookies:
+            - __Host-papita_ch
+        forwardJWT: false
+        claimToHeaders:
+          - claim: sub
+            header: X-Papita-Principal
+          - claim: tid
+            header: X-Papita-Tenant
+          - claim: app
+            header: X-Papita-App
+          - claim: zone
+            header: X-Papita-Ticket-Zone
+  authorization:
+    defaultAction: Deny
+    rules:
+      - name: allow-matching-zone-and-app
+        action: Allow
+        principal:
+          jwt:
+            provider: papita-channel
+            claims:
+              - name: pur
+                values: ["channel"]
+              - name: zone
+                values: ["public"]
+              - name: app
+                values: ["example-app"]

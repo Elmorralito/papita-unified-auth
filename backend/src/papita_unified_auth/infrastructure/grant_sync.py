@@ -29,7 +29,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from papita_unified_auth.application.ports import Clock
-from papita_unified_auth.domain.apps import is_blocked_webhook_host, is_public_ip
+from papita_unified_auth.domain.apps import (
+    WebhookAllowlist,
+    is_allowed_webhook_ip,
+    is_blocked_webhook_host,
+)
 from papita_unified_auth.infrastructure.models import OUTBOX_TABLE, AppRegistrationModel
 from papita_unified_auth.infrastructure.sql_registry import GRANT_SYNC_TOPIC
 
@@ -76,20 +80,20 @@ def canonical_body(batch: dict[str, Any]) -> bytes:
     return json.dumps(batch, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
-def _assert_safe_webhook_url(url: str) -> None:
-    """Block SSRF targets at delivery time by resolving DNS and enforcing public IPs."""
+def _assert_safe_webhook_url(url: str, *, allowlist: WebhookAllowlist | None = None) -> None:
+    """Block SSRF targets at delivery time by resolving DNS and enforcing allowlist policy."""
     parts = urlsplit(url)
     if parts.scheme != "https":
         raise GrantSyncDeliveryError("the sync webhook must use https")
     host = (parts.hostname or "").strip().lower().rstrip(".")
-    if is_blocked_webhook_host(host):
+    if is_blocked_webhook_host(host, allowlist=allowlist):
         raise GrantSyncDeliveryError("the sync webhook target is not permitted")
     try:
         literal = ipaddress.ip_address(host)
     except ValueError:
         literal = None
     if literal is not None:
-        if not is_public_ip(literal):
+        if not is_allowed_webhook_ip(literal, host=host, allowlist=allowlist):
             raise GrantSyncDeliveryError("the sync webhook target is not permitted")
         return
     try:
@@ -102,9 +106,9 @@ def _assert_safe_webhook_url(url: str) -> None:
         raw_addr = info[4][0]
         try:
             resolved = ipaddress.ip_address(raw_addr)
-        except ValueError:
-            continue
-        if not is_public_ip(resolved):
+        except ValueError as exc:
+            raise GrantSyncDeliveryError("the sync webhook target is not permitted") from exc
+        if not is_allowed_webhook_ip(resolved, host=host, allowlist=allowlist):
             raise GrantSyncDeliveryError("the sync webhook target is not permitted")
 
 
@@ -118,10 +122,12 @@ class HttpGrantSyncPublisher:
         master_secret: bytes,
         clock: Clock,
         client: httpx.Client | None = None,
+        allowlist: WebhookAllowlist | None = None,
     ) -> None:
         self._directory = directory
         self._master = master_secret
         self._clock = clock
+        self._allowlist = allowlist
         # No redirects: a registered webhook must answer itself, never bounce the signed body elsewhere.
         self._client = client or httpx.Client(timeout=_DELIVERY_TIMEOUT_SECONDS, follow_redirects=False)
 
@@ -133,7 +139,7 @@ class HttpGrantSyncPublisher:
         url = self._directory.webhook_url(UUID(str(event.payload["app_id"])))
         if url is None:
             raise GrantSyncDeliveryError("the application has no sync webhook registered")
-        _assert_safe_webhook_url(url)
+        _assert_safe_webhook_url(url, allowlist=self._allowlist)
         body = canonical_body(batch)
         timestamp = str(int(self._clock.now().timestamp()))
         key = derive_app_key(self._master, str(batch["app_slug"]))

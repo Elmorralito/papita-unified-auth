@@ -1,0 +1,110 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: papita-unified-auth-public-sso
+  namespace: papita-unified-auth
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: papita-unified-auth
+      namespace: envoy-gateway-system
+      sectionName: public
+  hostnames:
+    - sso.example.com
+  rules:
+    # Fail closed on spoofed X-Papita-Zone header across the entire public surface (including
+    # allowed paths so header-based denial wins regardless of path-specificity precedence).
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /sso
+          headers:
+            - type: RegularExpression
+              name: X-Papita-Zone
+              value: ".*"
+        - path:
+            type: PathPrefix
+            value: /api/v1/sso
+          headers:
+            - type: RegularExpression
+              name: X-Papita-Zone
+              value: ".*"
+        - path:
+            type: Exact
+            value: /api/.well-known/jwks.json
+          headers:
+            - type: RegularExpression
+              name: X-Papita-Zone
+              value: ".*"
+        - headers:
+            - type: RegularExpression
+              name: X-Papita-Zone
+              value: ".*"
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.envoyproxy.io
+            kind: HTTPRouteFilter
+            name: deny-403-forbidden
+
+    # Explicitly deny admin UI, admin API, and internal M2M paths on the public listener.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /admin
+        - path:
+            type: PathPrefix
+            value: /api/v1/admin
+        - path:
+            type: PathPrefix
+            value: /internal/v1
+      filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: gateway.envoyproxy.io
+            kind: HTTPRouteFilter
+            name: deny-403-forbidden
+
+    # Allowed public surface ONLY: /sso, /api/v1/sso, and /api/.well-known/jwks.json.
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /sso
+        - path:
+            type: PathPrefix
+            value: /api/v1/sso
+        - path:
+            type: Exact
+            value: /api/.well-known/jwks.json
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - X-Papita-Zone
+              - X-Papita-User
+              - X-Papita-Email
+              - X-Papita-Tenant
+              - X-Papita-Roles
+              - X-Papita-Principal
+              - X-Papita-App
+              - X-Papita-Ticket-Zone
+            set:
+              - name: X-Papita-Zone
+                value: public
+      backendRefs:
+        - name: papita-unified-auth-api
+          port: 8000
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata:
+  name: deny-403-forbidden
+  namespace: papita-unified-auth
+spec:
+  directResponse:
+    statusCode: 403
+    contentType: application/json
+    body:
+      type: Inline
+      inline: '{"error":{"code":"ZONE_FORBIDDEN","message":"Forbidden on public listener"}}'

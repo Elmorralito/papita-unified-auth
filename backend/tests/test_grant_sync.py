@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import secrets
 from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -15,7 +17,11 @@ from sqlalchemy import create_engine, insert, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from papita_unified_auth.domain.apps import normalize_webhook
+from papita_unified_auth.domain.apps import (
+    WebhookAllowlist,
+    normalize_webhook,
+    parse_webhook_allowlist,
+)
 from papita_unified_auth.domain.errors import InvalidAppError
 from papita_unified_auth.infrastructure.grant_sync import (
     IDEMPOTENCY_HEADER,
@@ -31,6 +37,7 @@ from papita_unified_auth.infrastructure.grant_sync import (
 )
 from papita_unified_auth.infrastructure.models import OUTBOX_TABLE
 from papita_unified_auth.infrastructure.sql_registry import GRANT_SYNC_TOPIC
+from papita_unified_auth.settings import AppSettings
 from registry_fakes import NOW, MutableClock
 
 MASTER = b"m" * 32
@@ -61,12 +68,18 @@ def _event(batch: dict[str, Any] | None = None, topic: str = GRANT_SYNC_TOPIC) -
     )
 
 
-def _publisher(handler: Any, directory: Directory | None = None) -> HttpGrantSyncPublisher:
+def _publisher(
+    handler: Any,
+    directory: Directory | None = None,
+    *,
+    allowlist: WebhookAllowlist | None = None,
+) -> HttpGrantSyncPublisher:
     return HttpGrantSyncPublisher(
         directory=directory or Directory(),
         master_secret=MASTER,
         clock=MutableClock(NOW),
         client=httpx.Client(transport=httpx.MockTransport(handler)),
+        allowlist=allowlist,
     )
 
 
@@ -193,6 +206,129 @@ def test_dns_rebinding_and_unresolved_hosts_are_refused(monkeypatch: pytest.Monk
     monkeypatch.setattr("papita_unified_auth.infrastructure.grant_sync.socket.getaddrinfo", _fail_dns)
     with pytest.raises(GrantSyncDeliveryError, match="could not be resolved"):
         _publisher(handler)(_event())
+
+
+def test_allowlisted_suffix_and_cidr_deliver_to_private_targets(monkeypatch: pytest.MonkeyPatch) -> None:
+    allowlist = parse_webhook_allowlist(
+        cidrs=["10.42.0.0/16", "100.64.0.0/10", "192.0.2.0/24"],  # papita: allow-secret
+        suffixes=[".svc.cluster.local"],
+    )
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(202)
+
+    monkeypatch.setattr(
+        "papita_unified_auth.infrastructure.grant_sync.socket.getaddrinfo",
+        lambda host, port, type=0: [(2, 1, 6, "", ("10.42.1.25", 0))],  # papita: allow-secret
+    )
+    cluster_url = "https://piggies-api.piggies.svc.cluster.local/internal/v1/auth-contract/grants-sync"
+    assert normalize_webhook(cluster_url, allowlist=allowlist) == cluster_url
+    _publisher(handler, Directory(cluster_url), allowlist=allowlist)(_event())
+
+    lan_url = "https://192.0.2.50/internal/v1/auth-contract/grants-sync"
+    assert normalize_webhook(lan_url, allowlist=allowlist) == lan_url
+    _publisher(handler, Directory(lan_url), allowlist=allowlist)(_event())
+
+    tailnet_url = "https://100.64.0.10/internal/v1/auth-contract/grants-sync"  # papita: allow-secret
+    assert normalize_webhook(tailnet_url, allowlist=allowlist) == tailnet_url
+    _publisher(handler, Directory(tailnet_url), allowlist=allowlist)(_event())
+
+    assert seen == [cluster_url, lan_url, tailnet_url]
+
+
+@pytest.mark.parametrize(
+    "blocked_url",
+    [
+        "https://169.254.169.254/latest",
+        "https://[::ffff:169.254.169.254]/hook",
+        "https://[fe80::1]/hook",
+        "https://127.0.0.1/hook",
+        "https://[::1]/hook",
+        "https://localhost/hook",
+        "https://metadata.google.internal/hook",
+        "https://172.16.5.4/hook",  # papita: allow-secret
+        "https://other-app.internal/hook",
+    ],
+)
+def test_metadata_loopback_and_unallowlisted_private_stay_blocked_with_allowlist(
+    blocked_url: str,
+) -> None:
+    allowlist = parse_webhook_allowlist(
+        cidrs=["10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16"],  # papita: allow-secret
+        suffixes=[".svc.cluster.local"],
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover - must not be reached
+        raise AssertionError("no request expected")
+
+    with pytest.raises(InvalidAppError):
+        normalize_webhook(blocked_url, allowlist=allowlist)
+    with pytest.raises(GrantSyncDeliveryError, match="not permitted"):
+        _publisher(handler, Directory(blocked_url), allowlist=allowlist)(_event())
+
+
+def test_allowlisted_suffix_dns_rebinding_to_metadata_or_loopback_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    allowlist = parse_webhook_allowlist(suffixes=[".svc.cluster.local"])
+    cluster_url = "https://piggies-api.piggies.svc.cluster.local/internal/v1/auth-contract/grants-sync"
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover - must not be reached
+        raise AssertionError("no request expected")
+
+    for bad_ip in ("169.254.169.254", "127.0.0.1", "::1", "not-an-ip"):
+        monkeypatch.setattr(
+            "papita_unified_auth.infrastructure.grant_sync.socket.getaddrinfo",
+            lambda host, port, type=0, _ip=bad_ip: [(2, 1, 6, "", (_ip, 0))],
+        )
+        with pytest.raises(GrantSyncDeliveryError, match="not permitted"):
+            _publisher(handler, Directory(cluster_url), allowlist=allowlist)(_event())
+
+
+def test_parse_webhook_allowlist_rejects_wildcard_and_zero_prefix() -> None:
+    with pytest.raises(InvalidAppError, match=re.escape("0.0.0.0/0")):
+        parse_webhook_allowlist(cidrs=["0.0.0.0/0"])
+    with pytest.raises(InvalidAppError, match="invalid CIDR"):
+        parse_webhook_allowlist(cidrs=["not-a-cidr"])
+    with pytest.raises(InvalidAppError, match="invalid hostname suffix"):
+        parse_webhook_allowlist(suffixes=["*.svc.cluster.local"])
+    with pytest.raises(InvalidAppError, match="blocked hosts"):
+        parse_webhook_allowlist(suffixes=["localhost"])
+
+
+def test_settings_parses_csv_webhook_allowlists() -> None:
+    loaded = AppSettings(
+        environment="ci",
+        session_secret=secrets.token_urlsafe(48),
+        database_url="postgresql+psycopg://app@localhost:5432/app",
+        redis_url="redis://localhost:6379/0",
+        webhook_allowed_cidrs="10.42.0.0/16, 100.64.0.0/10",  # papita: allow-secret
+        webhook_allowed_suffixes=".svc.cluster.local, .internal.example",
+    )
+    assert loaded.webhook_allowed_cidrs == ("10.42.0.0/16", "100.64.0.0/10")  # papita: allow-secret
+    assert loaded.webhook_allowed_suffixes == (".svc.cluster.local", ".internal.example")
+
+    loaded_json = AppSettings(
+        environment="ci",
+        session_secret=secrets.token_urlsafe(48),
+        database_url="postgresql+psycopg://app@localhost:5432/app",
+        redis_url="redis://localhost:6379/0",
+        webhook_allowed_cidrs='["10.42.0.0/16"]',  # papita: allow-secret
+        webhook_allowed_suffixes='[".svc.cluster.local"]',
+    )
+    assert loaded_json.webhook_allowed_cidrs == ("10.42.0.0/16",)  # papita: allow-secret
+    assert loaded_json.webhook_allowed_suffixes == (".svc.cluster.local",)
+
+    with pytest.raises(InvalidAppError, match=re.escape("0.0.0.0/0")):
+        AppSettings(
+            environment="ci",
+            session_secret=secrets.token_urlsafe(48),
+            database_url="postgresql+psycopg://app@localhost:5432/app",
+            redis_url="redis://localhost:6379/0",
+            webhook_allowed_cidrs="0.0.0.0/0",
+        )
 
 
 def test_an_unknown_topic_is_refused() -> None:

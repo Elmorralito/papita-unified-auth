@@ -24,6 +24,8 @@ Read the matching file before editing code in that area:
 - `.cursor/rules/papita/components/core.mdc`
 - `.cursor/rules/papita/components/web.mdc`
 - `.cursor/rules/papita/components/data.mdc`
+- `.cursor/rules/papita/components/auth.mdc`
+- `.cursor/rules/papita/components/redis.mdc`
 - `.cursor/rules/papita/components/testing.mdc`
 - `.cursor/rules/papita/components/cli.mdc`
 - `.cursor/rules/papita/components/release.mdc`

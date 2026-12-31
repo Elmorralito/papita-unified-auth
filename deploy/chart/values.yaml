@@ -46,10 +46,30 @@ components:
       PUA_LOG_JSON: "true"
       # The backend knows local, ci, preprod and prod; the lab runs unhardened, like local.
       PUA_ENVIRONMENT: local
+      PUA_WEBHOOK_ALLOWED_SUFFIXES: ".svc.cluster.local"
     envFromSecrets: [app-runtime]
     networkPolicy:
-      ingressFrom: [web, ingress]
+      ingressFrom: [web, ingress, gateway]
       egress: [dns, database, redis]
+
+  relay:
+    image:
+      name: papita-unified-auth-api
+      digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    args: [relay]
+    probes:
+      enabled: false
+    resources:
+      requests: { cpu: 25m, memory: 128Mi }
+      limits: { memory: 256Mi }
+    config:
+      PUA_LOG_LEVEL: INFO
+      PUA_LOG_JSON: "true"
+      PUA_ENVIRONMENT: local
+      PUA_WEBHOOK_ALLOWED_SUFFIXES: ".svc.cluster.local"
+    envFromSecrets: [app-runtime]
+    networkPolicy:
+      egress: [dns, database, https, webhook-targets]
 
   web:
     image:
@@ -106,7 +126,19 @@ datastores:
 networkPolicy:
   enabled: true
   apiServerCidrs: [192.0.2.1/32]
+  httpsEgress:
+    enabled: true
+  # papita-app-lib's `https` egress excludes private/Tailnet ranges (10/8, 172.16/12, 192.168/16,
+  # 100.64/10). Override `webhook-targets` per cluster overlay with the actual in-cluster/Tailnet/LAN
+  # CIDRs and ports that `relay` delivers signed GrantSyncBatch webhooks to.
+  egressRules:
+    webhook-targets:
+      cidrs: [192.0.2.0/24]
+      ports: [443]
 
+# Private governance ingress (vpn / lan only). Public SSO traffic enters exclusively
+# through the Gateway API HTTPRoute below (publicRoute), which restricts paths to
+# /sso, /api/v1/sso, and /api/.well-known/jwks.json.
 ingress:
   enabled: true
   className: nginx
@@ -117,9 +149,37 @@ ingress:
       component: api
     - path: /health
       component: api
+    - path: /admin
+      component: web
     - path: /
       component: web
   allowedSourceRanges: [192.0.2.0/24]
+
+# Public Envoy Gateway HTTPRoute: exposes ONLY the SSO broker surface and public JWKS.
+# Admin UI (/admin/*), admin API (/api/v1/admin/*), and M2M APIs (/internal/v1/*) are never
+# mounted here and fail closed (403) in deploy/envoy-gateway/routes-public.yaml.
+publicRoute:
+  enabled: true
+  gateway:
+    name: papita-unified-auth
+    namespace: envoy-gateway-system
+    sectionName: public
+  hostnames:
+    - sso.example.com
+  component: api
+  paths:
+    - path: /sso
+      component: api
+    - path: /api/v1/sso
+      component: api
+    - path: /api/.well-known/jwks.json
+      component: api
+      pathType: Exact
+  originVerify:
+    required: true
+    headerName: X-Origin-Verify
+    existingSecret: papita-unified-auth-origin-verify
+    key: origin-verify
 
 metricsScrape:
   enabled: true

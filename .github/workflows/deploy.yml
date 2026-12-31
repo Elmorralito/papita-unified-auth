@@ -52,6 +52,7 @@ jobs:
           # <values path of the image mapping>=<image name in the registry>
           images=(
             "components.api.image=papita-unified-auth-api"
+            "components.relay.image=papita-unified-auth-api"
             "components.web.image=papita-unified-auth-web"
           )
           pins=""
@@ -71,7 +72,7 @@ jobs:
   promote:
     name: promote
     needs: resolve
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions:
       contents: write
       pull-requests: write
@@ -89,7 +90,7 @@ jobs:
   sync:
     name: sync
     needs: promote
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-argocd-sync.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-argocd-sync.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions: {}
     with:
       environment: ${{ inputs.environment }}
@@ -100,7 +101,7 @@ jobs:
   smoke:
     name: smoke
     needs: sync
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions: {}
     with:
       urls: ${{ inputs.environment == 'prod' && vars.PROD_SMOKE_URLS || vars.PREPROD_SMOKE_URLS }}

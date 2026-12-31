@@ -21,7 +21,11 @@ components:
     config:
       PUA_LOG_LEVEL: WARNING
       PUA_ENVIRONMENT: prod
-      PUA_ALLOWED_HOSTS: '["papita-unified-auth.example.internal"]'
+      PUA_ALLOWED_HOSTS: '["papita-unified-auth.example.internal","sso.example.com"]'
+  relay:
+    config:
+      PUA_LOG_LEVEL: WARNING
+      PUA_ENVIRONMENT: prod
   web:
     replicas: 2
     topologySpread:
@@ -34,3 +38,7 @@ externalSecrets:
 
 ingress:
   host: papita-unified-auth.example.internal
+
+publicRoute:
+  hostnames:
+    - sso.example.com
