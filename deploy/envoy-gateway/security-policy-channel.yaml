@@ -16,7 +16,7 @@ spec:
       - name: papita-channel
         issuer: https://sso.example.com
         audiences:
-          - papita.channel
+          - papita-channel
         remoteJWKS:
           uri: http://papita-unified-auth-api.papita-unified-auth.svc.cluster.local:8000/api/.well-known/jwks.json
           cacheDuration: 300s

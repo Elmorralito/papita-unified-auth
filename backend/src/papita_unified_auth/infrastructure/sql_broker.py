@@ -7,7 +7,6 @@ runs in a tenant-pinned session so row-level security applies.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from uuid import UUID
 
 from papita.data import TenantSessionFactory
@@ -36,6 +35,7 @@ from papita_unified_auth.infrastructure.models import (
     TenantMembershipModel,
     TenantModel,
 )
+from papita_unified_auth.infrastructure.sql_registry import query_administered_tenant_ids
 
 _DEFAULT_TICKET_TTL = MAX_CHANNEL_TICKET_TTL_SECONDS
 
@@ -82,33 +82,7 @@ class SqlBrokerRepository(BrokerRepositoryPort):
             return TenantView(tenant_id=row.id, active=row.status == "active")
 
     def _administered_tenants(self, principal_id: UUID) -> frozenset[UUID]:
-        now = datetime.now(UTC)
-        with self._sessions.unscoped_session(reason="broker tenant admin lookup") as session:
-            tenant_ids = list(
-                session.scalars(
-                    select(TenantModel.id).where(TenantModel.status == "active").order_by(TenantModel.id)
-                )
-            )
-        administered: set[UUID] = set()
-        for tenant_id in tenant_ids:
-            with self._sessions.tenant_session(tenant_id) as session:
-                row = session.execute(
-                    select(TenantMembershipModel.expires_at).where(
-                        TenantMembershipModel.tenant_id == tenant_id,
-                        TenantMembershipModel.principal_id == principal_id,
-                        TenantMembershipModel.status == "active",
-                        TenantMembershipModel.tenant_admin.is_(True),
-                    )
-                ).one_or_none()
-                if row is None:
-                    continue
-                expires_at = row.expires_at
-                if expires_at is not None:
-                    aware = expires_at if expires_at.tzinfo is not None else expires_at.replace(tzinfo=UTC)
-                    if aware <= now:
-                        continue
-                administered.add(tenant_id)
-        return frozenset(administered)
+        return query_administered_tenant_ids(self._sessions, principal_id)
 
     def find_principal_by_identity(self, issuer: str, subject: str) -> PrincipalView | None:
         """Principal linked to the verified upstream ``(issuer, subject)``."""
