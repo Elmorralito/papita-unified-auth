@@ -9,6 +9,15 @@ x-hardening: &hardening
   security_opt: [no-new-privileges:true]
   tmpfs: [/tmp]
 
+x-backend-env: &backend-env
+  PUA_ENVIRONMENT: local
+  PUA_LOG_JSON: "false"
+  PUA_SESSION_SECRET: ${APP_SESSION_SECRET:?set APP_SESSION_SECRET in .env}
+  PUA_DATABASE_URL: postgresql+psycopg://papita_unified_auth:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/papita_unified_auth
+  PUA_REDIS_URL: redis://:${VALKEY_PASSWORD:?set VALKEY_PASSWORD in .env}@valkey:6379/0
+  PUA_WEBHOOK_ALLOWED_SUFFIXES: ${PUA_WEBHOOK_ALLOWED_SUFFIXES:-}
+  PUA_WEBHOOK_ALLOWED_CIDRS: ${PUA_WEBHOOK_ALLOWED_CIDRS:-}
+
 x-backend: &backend
   <<: *hardening
   build:
@@ -16,11 +25,7 @@ x-backend: &backend
     dockerfile: backend/Dockerfile
   image: papita-unified-auth-api:dev
   environment:
-    PUA_ENVIRONMENT: local
-    PUA_LOG_JSON: "false"
-    PUA_SESSION_SECRET: ${APP_SESSION_SECRET:?set APP_SESSION_SECRET in .env}
-    PUA_DATABASE_URL: postgresql+psycopg://papita_unified_auth:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/papita_unified_auth
-    PUA_REDIS_URL: redis://:${VALKEY_PASSWORD:?set VALKEY_PASSWORD in .env}@valkey:6379/0
+    <<: *backend-env
 
 services:
   postgres:
@@ -79,6 +84,19 @@ services:
       migrate:
         condition: service_completed_successfully
       valkey:
+        condition: service_healthy
+
+  relay:
+    <<: *backend
+    command: [relay]
+    restart: unless-stopped
+    environment:
+      <<: *backend-env
+      PUA_GRANT_SYNC_SIGNING_SECRET: ${GRANT_SYNC_SIGNING_SECRET:?set GRANT_SYNC_SIGNING_SECRET in .env}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
         condition: service_healthy
 
   web:

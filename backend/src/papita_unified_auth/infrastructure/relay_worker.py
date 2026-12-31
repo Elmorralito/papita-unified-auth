@@ -14,6 +14,7 @@ from typing import Protocol
 from papita.data import TenantSessionFactory, build_engine
 from sqlalchemy.orm import sessionmaker
 
+from papita_unified_auth.domain.apps import parse_webhook_allowlist
 from papita_unified_auth.infrastructure.clock import SystemClock
 from papita_unified_auth.infrastructure.database import TENANCY
 from papita_unified_auth.infrastructure.grant_sync import (
@@ -71,10 +72,15 @@ def run_relay(settings: AppSettings, stop: threading.Event) -> int:
     engine = build_engine(settings.database_url, application_name=f"{settings.service_name}-relay")
     session_factory = sessionmaker(engine, expire_on_commit=False)
     directory = SqlWebhookDirectory(TenantSessionFactory(session_factory, TENANCY))
+    allowlist = parse_webhook_allowlist(
+        cidrs=settings.webhook_allowed_cidrs,
+        suffixes=settings.webhook_allowed_suffixes,
+    )
     publisher = HttpGrantSyncPublisher(
         directory=directory,
         master_secret=secret.get_secret_value().encode("utf-8"),
         clock=SystemClock(),
+        allowlist=allowlist,
     )
     relay = build_grant_sync_relay(session_factory=session_factory, publisher=publisher)
     try:

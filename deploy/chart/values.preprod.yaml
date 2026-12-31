@@ -8,7 +8,10 @@ components:
   api:
     config:
       PUA_ENVIRONMENT: preprod
-      PUA_ALLOWED_HOSTS: '["papita-unified-auth-preprod.example.internal"]'
+      PUA_ALLOWED_HOSTS: '["papita-unified-auth-preprod.example.internal","sso-preprod.example.com"]'
+  relay:
+    config:
+      PUA_ENVIRONMENT: preprod
 
 externalSecrets:
   secrets:
@@ -17,3 +20,7 @@ externalSecrets:
 
 ingress:
   host: papita-unified-auth-preprod.example.internal
+
+publicRoute:
+  hostnames:
+    - sso-preprod.example.com

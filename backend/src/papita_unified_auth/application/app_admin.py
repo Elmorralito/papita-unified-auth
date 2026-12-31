@@ -18,7 +18,12 @@ from papita_unified_auth.application.app_admin_ports import (
 )
 from papita_unified_auth.application.registry import Actor, parse_manifest
 from papita_unified_auth.application.registry_ports import AuditEntry
-from papita_unified_auth.domain.apps import AppConfig, normalize_app_slug, validate_app_config
+from papita_unified_auth.domain.apps import (
+    AppConfig,
+    WebhookAllowlist,
+    normalize_app_slug,
+    validate_app_config,
+)
 from papita_unified_auth.domain.entities import AppStatus
 from papita_unified_auth.domain.errors import AlreadyExistsError, InvalidAppError, RegistryEntityNotFoundError
 
@@ -43,6 +48,7 @@ class AppAdminContext:
 
     store: AppAdminStorePort
     minter: CredentialMinterPort
+    webhook_allowlist: WebhookAllowlist | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +140,7 @@ class RegisterApp:
             origins=origins,
             callback_uris=callback_uris,
             sync_webhook_url=sync_webhook_url,
+            webhook_allowlist=self.context.webhook_allowlist,
         )
         credential = self.context.minter.mint()
         with self.context.store.transaction() as tx:
@@ -196,6 +203,7 @@ class UpdateApp:
                 origins=origins,
                 callback_uris=changes.get("callback_uris", before.callback_uris),
                 sync_webhook_url=changes.get("sync_webhook_url", before.sync_webhook_url),
+                webhook_allowlist=self.context.webhook_allowlist,
             )
             if config == before:
                 return current

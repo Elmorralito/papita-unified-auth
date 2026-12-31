@@ -18,20 +18,20 @@ concurrency:
 jobs:
   secret-scan:
     name: Secrets
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-secret-scan.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-secret-scan.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions:
       contents: read
 
   actions-lint:
     name: Actions
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-actions-lint.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-actions-lint.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions:
       contents: read
 
   branch-sync:
     name: Branch
     if: github.event_name == 'pull_request'
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-branch-sync.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-branch-sync.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions:
       contents: read
     with:
@@ -39,7 +39,7 @@ jobs:
 
   trivy:
     name: Trivy
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-trivy.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-trivy.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions:
       contents: read
       actions: read # nested SARIF upload job; unused while upload-sarif is false
@@ -49,7 +49,7 @@ jobs:
 
   backend-quality:
     name: Backend
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-python-quality.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-python-quality.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions:
       contents: read
     with:
@@ -59,7 +59,7 @@ jobs:
 
   backend-tests:
     name: Backend
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-python-tests.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-python-tests.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions:
       contents: read
     with:
@@ -80,7 +80,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Elmorralito/papita-project-framework/.github/actions/setup-python-poetry@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+      - uses: Elmorralito/papita-project-framework/.github/actions/setup-python-poetry@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
         with:
           working-directory: backend
           install-args: --no-interaction --only main --no-root
@@ -111,7 +111,7 @@ jobs:
 
   frontend-quality:
     name: Frontend
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-node-quality.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-node-quality.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions:
       contents: read
     with:
@@ -119,7 +119,7 @@ jobs:
 
   helm-check:
     name: Helm
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-helm-check.yml@ec0990357f09405c16d43abd85cdc5197d92c435b176d1e94f02ee6fe1f4656d # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-helm-check.yml@029bda86744742558ce40821fe74c6a83dc746055988f7d0e21b68f2892ada54 # v0.2.0
     permissions:
       contents: read
     with:

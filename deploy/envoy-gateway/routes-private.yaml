@@ -1,0 +1,131 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: papita-unified-auth-vpn
+  namespace: papita-unified-auth
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: papita-unified-auth
+      namespace: envoy-gateway-system
+      sectionName: vpn
+  hostnames:
+    - auth-vpn.example.internal
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+        - path:
+            type: PathPrefix
+            value: /health
+        - path:
+            type: PathPrefix
+            value: /sso
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - X-Papita-Zone
+              - X-Papita-User
+              - X-Papita-Email
+              - X-Papita-Tenant
+              - X-Papita-Roles
+              - X-Papita-Principal
+              - X-Papita-App
+              - X-Papita-Ticket-Zone
+            set:
+              - name: X-Papita-Zone
+                value: vpn
+      backendRefs:
+        - name: papita-unified-auth-api
+          port: 8000
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - X-Papita-Zone
+              - X-Papita-User
+              - X-Papita-Email
+              - X-Papita-Tenant
+              - X-Papita-Roles
+              - X-Papita-Principal
+              - X-Papita-App
+              - X-Papita-Ticket-Zone
+            set:
+              - name: X-Papita-Zone
+                value: vpn
+      backendRefs:
+        - name: papita-unified-auth-web
+          port: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: papita-unified-auth-lan
+  namespace: papita-unified-auth
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: papita-unified-auth
+      namespace: envoy-gateway-system
+      sectionName: lan
+  hostnames:
+    - auth-lan.example.internal
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api
+        - path:
+            type: PathPrefix
+            value: /health
+        - path:
+            type: PathPrefix
+            value: /sso
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - X-Papita-Zone
+              - X-Papita-User
+              - X-Papita-Email
+              - X-Papita-Tenant
+              - X-Papita-Roles
+              - X-Papita-Principal
+              - X-Papita-App
+              - X-Papita-Ticket-Zone
+            set:
+              - name: X-Papita-Zone
+                value: lan
+      backendRefs:
+        - name: papita-unified-auth-api
+          port: 8000
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove:
+              - X-Papita-Zone
+              - X-Papita-User
+              - X-Papita-Email
+              - X-Papita-Tenant
+              - X-Papita-Roles
+              - X-Papita-Principal
+              - X-Papita-App
+              - X-Papita-Ticket-Zone
+            set:
+              - name: X-Papita-Zone
+                value: lan
+      backendRefs:
+        - name: papita-unified-auth-web
+          port: 8080

@@ -1,0 +1,55 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: papita-unified-auth
+  namespace: envoy-gateway-system
+spec:
+  gatewayClassName: envoy
+  listeners:
+    # External internet traffic (CloudFront -> X-Origin-Verify -> Tailscale relay -> Envoy).
+    - name: public
+      protocol: HTTPS
+      port: 443
+      hostname: sso.example.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: sso-public-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              papita.io/public-routes: "true"
+
+    # Tailnet / VPN devices only (never exposed on public internet).
+    - name: vpn
+      protocol: HTTPS
+      port: 8444
+      hostname: auth-vpn.example.internal
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: auth-vpn-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              papita.io/private-routes: "true"
+
+    # Local operations / LAN management network only (e.g. 192.0.2.0/24).
+    - name: lan
+      protocol: HTTPS
+      port: 8445
+      hostname: auth-lan.example.internal
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: auth-lan-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              papita.io/private-routes: "true"

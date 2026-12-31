@@ -102,47 +102,136 @@ BLOCKED_WEBHOOK_HOSTS = frozenset(
 LOCAL_WEBHOOK_SUFFIXES = (".local", ".internal", ".lan")
 
 
+@dataclass(frozen=True, slots=True)
+class WebhookAllowlist:
+    """Operator-configured allowlist for internal cluster, Tailnet, or LAN webhook targets.
+
+    Cloud metadata, loopback, link-local, multicast, unspecified, and reserved addresses remain
+    unconditionally blocked regardless of what is listed here.
+    """
+
+    cidrs: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
+    suffixes: tuple[str, ...] = ()
+
+
+def _unwrap_ip(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """Unwrap IPv4-mapped IPv6 addresses so policy checks apply uniformly."""
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def parse_webhook_allowlist(
+    cidrs: Iterable[str] = (),
+    suffixes: Iterable[str] = (),
+) -> WebhookAllowlist:
+    """Parse and validate operator-configured webhook CIDR and hostname-suffix allowlists.
+
+    Raises:
+        InvalidAppError: when a CIDR is malformed or matches the entire IPv4/IPv6 space, or when
+            a suffix is empty or contains wildcards/whitespace.
+    """
+    parsed_cidrs: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for raw in cidrs:
+        cleaned = raw.strip()
+        if not cleaned:
+            continue
+        try:
+            network = ipaddress.ip_network(cleaned, strict=False)
+        except ValueError as exc:
+            raise InvalidAppError("PUA_WEBHOOK_ALLOWED_CIDRS contains an invalid CIDR") from exc
+        if network.prefixlen == 0:
+            raise InvalidAppError("PUA_WEBHOOK_ALLOWED_CIDRS must not allow 0.0.0.0/0 or ::/0")
+        parsed_cidrs.append(network)
+
+    parsed_suffixes: list[str] = []
+    for raw in suffixes:
+        cleaned = raw.strip().lower().rstrip(".")
+        if not cleaned:
+            continue
+        if "*" in cleaned or " " in cleaned or "/" in cleaned or ":" in cleaned:
+            raise InvalidAppError("PUA_WEBHOOK_ALLOWED_SUFFIXES contains an invalid hostname suffix")
+        normalized = cleaned if cleaned.startswith(".") else f".{cleaned}"
+        if normalized in (".", "..") or normalized.strip(".") in BLOCKED_WEBHOOK_HOSTS:
+            raise InvalidAppError("PUA_WEBHOOK_ALLOWED_SUFFIXES must not allow blocked hosts")
+        if normalized not in parsed_suffixes:
+            parsed_suffixes.append(normalized)
+
+    return WebhookAllowlist(cidrs=tuple(parsed_cidrs), suffixes=tuple(parsed_suffixes))
+
+
+def is_unconditionally_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Return True for loopback, link-local (incl. cloud metadata), multicast, unspecified, reserved."""
+    addr = _unwrap_ip(ip)
+    return bool(
+        addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_unspecified or addr.is_reserved
+    )
+
+
 def is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """Return True only when ``ip`` is globally routable (unwrapping IPv4-mapped IPv6)."""
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return not (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_unspecified
-        or ip.is_reserved
-    )
+    addr = _unwrap_ip(ip)
+    return not (addr.is_private or is_unconditionally_blocked_ip(addr))
 
 
-def is_blocked_webhook_host(host: str) -> bool:
-    """Return True when ``host`` names a metadata/local target (normalizing trailing dots)."""
+def host_matches_allowed_suffix(host: str, allowlist: WebhookAllowlist | None) -> bool:
+    """Return True when ``host`` is strictly under an operator-allowlisted suffix."""
+    if allowlist is None or not allowlist.suffixes:
+        return False
     normalized = host.strip().lower().rstrip(".")
-    return (
-        not normalized or normalized in BLOCKED_WEBHOOK_HOSTS or normalized.endswith(LOCAL_WEBHOOK_SUFFIXES)
-    )
+    return any(normalized.endswith(suffix) and len(normalized) > len(suffix) for suffix in allowlist.suffixes)
 
 
-def _reject_non_public_webhook_host(origin: str) -> None:
-    """Pure check refusing metadata/local hostnames and non-public IP literals."""
+def is_allowed_webhook_ip(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    *,
+    host: str | None = None,
+    allowlist: WebhookAllowlist | None = None,
+) -> bool:
+    """Return True when ``ip`` is permitted for webhook delivery under ``allowlist``."""
+    addr = _unwrap_ip(ip)
+    if is_unconditionally_blocked_ip(addr):
+        return False
+    if is_public_ip(addr):
+        return True
+    if allowlist is None:
+        return False
+    if any(addr in network for network in allowlist.cidrs):
+        return True
+    return host is not None and host_matches_allowed_suffix(host, allowlist)
+
+
+def is_blocked_webhook_host(host: str, *, allowlist: WebhookAllowlist | None = None) -> bool:
+    """Return True when ``host`` names a metadata/local target not permitted by ``allowlist``."""
+    normalized = host.strip().lower().rstrip(".")
+    if not normalized or normalized in BLOCKED_WEBHOOK_HOSTS:
+        return True
+    if host_matches_allowed_suffix(normalized, allowlist):
+        return False
+    return normalized.endswith(LOCAL_WEBHOOK_SUFFIXES)
+
+
+def _reject_non_public_webhook_host(origin: str, *, allowlist: WebhookAllowlist | None = None) -> None:
+    """Pure check refusing metadata/local hostnames and unallowlisted non-public IP literals."""
     host = (urlsplit(origin).hostname or "").strip().lower().rstrip(".")
-    if is_blocked_webhook_host(host):
-        raise InvalidAppError("the sync webhook must target a public host")
+    if is_blocked_webhook_host(host, allowlist=allowlist):
+        raise InvalidAppError("the sync webhook target is not permitted")
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return
-    if not is_public_ip(ip):
-        raise InvalidAppError("the sync webhook must target a public IP address")
+    if not is_allowed_webhook_ip(ip, host=host, allowlist=allowlist):
+        raise InvalidAppError("the sync webhook target is not permitted")
 
 
-def normalize_webhook(value: str) -> str:
-    """The sync webhook is a public https URL without credentials, query or fragment."""
+def normalize_webhook(value: str, *, allowlist: WebhookAllowlist | None = None) -> str:
+    """The sync webhook is an https URL without credentials, query or fragment."""
     origin, path, query = _https_parts(value, what="the sync webhook")
     if query:
         raise InvalidAppError("the sync webhook must not have a query")
-    _reject_non_public_webhook_host(origin)
+    _reject_non_public_webhook_host(origin, allowlist=allowlist)
     return origin + path
 
 
@@ -165,6 +254,7 @@ def validate_app_config(  # noqa: PLR0913 - keyword-only; one value per stored s
     origins: Mapping[str, str | None],
     callback_uris: Iterable[str],
     sync_webhook_url: str | None,
+    webhook_allowlist: WebhookAllowlist | None = None,
 ) -> AppConfig:
     """Validate the complete settings of an application and return them normalised.
 
@@ -206,7 +296,9 @@ def validate_app_config(  # noqa: PLR0913 - keyword-only; one value per stored s
     if len(callbacks) > MAX_CALLBACK_URIS:
         raise InvalidAppError(f"at most {MAX_CALLBACK_URIS} callback URIs are allowed")
 
-    webhook = None if sync_webhook_url is None else normalize_webhook(sync_webhook_url)
+    webhook = (
+        None if sync_webhook_url is None else normalize_webhook(sync_webhook_url, allowlist=webhook_allowlist)
+    )
     return AppConfig(
         display_name=name,
         allowed_zones=allowed,

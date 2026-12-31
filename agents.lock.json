@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "papita_version": "0.1.0",
+  "papita_version": "0.2.0",
   "harnesses": [
     "cursor",
     "claude"
@@ -16,6 +16,8 @@
     "core",
     "web",
     "data",
+    "auth",
+    "redis",
     "testing",
     "cli",
     "release",
@@ -37,7 +39,7 @@
     },
     {
       "path": ".cursor/CLAUDE.md",
-      "sha256": "a99d3d3529f950dd4c6894c4143ffa55a58411a3e980e79b1a80f2f52e00f6ad"
+      "sha256": "8a013ca7f93d8994b8c0d2235ece2cc434a9194c1df5a39dc4e2064da2a69261"
     },
     {
       "path": ".cursor/agents/papita-guardrail-check.md",
@@ -50,6 +52,10 @@
     {
       "path": ".cursor/hooks/papita_hooks.py",
       "sha256": "518571b6d281255bad17a71d751d410e4339677bf1c6eeca6d40e671d021f7a7"
+    },
+    {
+      "path": ".cursor/rules/papita/components/auth.mdc",
+      "sha256": "8c1045c5009cc9e033a7e0fb0c531cf4a21609d3dd67926f8de65085f1259be8"
     },
     {
       "path": ".cursor/rules/papita/components/ci.mdc",
@@ -78,6 +84,10 @@
     {
       "path": ".cursor/rules/papita/components/next-bff.mdc",
       "sha256": "f1b96ce7d25d18169d36b78241292e26c6bcd0ff3b81d19a3d2726a09efb6048"
+    },
+    {
+      "path": ".cursor/rules/papita/components/redis.mdc",
+      "sha256": "3e704166bfecf87acdf2186bdd4609efc33b05c7b481ac9d80b0e5691c9decd4"
     },
     {
       "path": ".cursor/rules/papita/components/release.mdc",
@@ -149,7 +159,11 @@
     },
     {
       "path": ".cursor/skills/papita-framework/SKILL.md",
-      "sha256": "380ba468ad5b69841da46bf7f398743625e456429c0f3944e6a693237bcc7feb"
+      "sha256": "875b76c79de33bde04807e8745aefa2ea4ef830e28971c1226eaaded1bb52bc9"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/auth.md",
+      "sha256": "4fe75db304c0a5279bda6c6a8c981a410208316731aa3d89bbdc7ab1cac5d78e"
     },
     {
       "path": ".cursor/skills/papita-framework/references/ci.md",
@@ -178,6 +192,10 @@
     {
       "path": ".cursor/skills/papita-framework/references/next-bff.md",
       "sha256": "f6060e48648848ec8deeb3231904c2ecd3be863ede7341d1915e09677e889c4e"
+    },
+    {
+      "path": ".cursor/skills/papita-framework/references/redis.md",
+      "sha256": "b5e0585e0b5b057dedd14b2f004f7dc703fca252467bc34dd7e50f089004d923"
     },
     {
       "path": ".cursor/skills/papita-framework/references/release.md",

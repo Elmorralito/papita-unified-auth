@@ -10,6 +10,7 @@ from papita.auth.contract import ModuleSpec, RoleTemplateSpec, ScopeTypeSpec
 
 from app_admin_fakes import AppAdminRig, digest_of, make_app_admin_rig
 from papita_unified_auth.application.app_admin import (
+    AppAdminContext,
     ReadApps,
     ReadManifests,
     RegisterApp,
@@ -23,6 +24,7 @@ from papita_unified_auth.domain.apps import (
     normalize_callback,
     normalize_origin,
     normalize_webhook,
+    parse_webhook_allowlist,
 )
 from papita_unified_auth.domain.errors import (
     AlreadyExistsError,
@@ -443,3 +445,28 @@ def test_diffing_a_version_with_itself_is_empty_and_unknown_versions_are_not_fou
     assert not (same.added_permissions or same.removed_permissions or same.changed_roles)
     with pytest.raises(RegistryEntityNotFoundError):
         ReadManifests(rig.context).diff("piggies", from_version=1, to_version=9)
+
+
+def test_register_and_update_honor_operator_webhook_allowlist(rig: AppAdminRig) -> None:
+    allowlist = parse_webhook_allowlist(suffixes=[".svc.cluster.local"])
+    ctx = AppAdminContext(store=rig.store, minter=rig.context.minter, webhook_allowlist=allowlist)
+    cluster_hook = "https://piggies-api.piggies.svc.cluster.local/internal/v1/auth-contract/grants-sync"
+
+    issued = RegisterApp(ctx).execute(
+        slug="piggies",
+        display_name="Piggies",
+        allowed_zones=["vpn"],
+        require_mfa_zones=[],
+        origins={"vpn": "https://piggies.example.com"},
+        callback_uris=["https://piggies.example.com/cb"],
+        sync_webhook_url=cluster_hook,
+        actor=ACTOR,
+    )
+    assert issued.app.config.sync_webhook_url == cluster_hook
+
+    with pytest.raises(InvalidAppError):
+        UpdateApp(ctx).execute(
+            slug="piggies",
+            changes={"sync_webhook_url": "https://169.254.169.254/latest"},
+            actor=ACTOR,
+        )
