@@ -59,6 +59,7 @@ class MemberRow:
     email: str
     display_name: str
     principal_active: bool = True
+    tenant_admin: bool = False
 
 
 @dataclass
@@ -95,6 +96,9 @@ class OutboxRow:
     tenant_id: UUID
     app_id: UUID
     payload: dict[str, Any]
+    status: str = "pending"
+    created_at: datetime = NOW
+    last_error: str | None = None
 
 
 class World:
@@ -283,7 +287,14 @@ class FakeTx:
         row = self.state.members.get(membership_id)
         if row is None:
             return None
-        return MembershipView(row.membership_id, row.principal_id, row.kind, row.status, row.expires_at)
+        return MembershipView(
+            row.membership_id,
+            row.principal_id,
+            row.kind,
+            row.status,
+            row.expires_at,
+            tenant_admin=row.tenant_admin,
+        )
 
     def custom_roles(self, app_id: UUID) -> tuple[CustomRoleView, ...]:
         return tuple(

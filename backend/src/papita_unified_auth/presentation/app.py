@@ -15,9 +15,11 @@ from papita_unified_auth.domain.errors import (
     AlreadyExistsError,
     AppMismatchError,
     AuthorizationCodeInvalidError,
+    BreakGlassTicketInvalidError,
     ChannelPolicyInvalidError,
     ChannelZoneDeniedError,
     CustomRolesDisabledError,
+    DelegatedAdminForbiddenError,
     DirectoryNotConfiguredError,
     DirectoryUnavailableError,
     DomainError,
@@ -29,6 +31,7 @@ from papita_unified_auth.domain.errors import (
     InvalidMembershipTransitionError,
     InvalidSubscriptionError,
     InvalidTenantError,
+    LastOperatorProtectedError,
     M2MAuthenticationError,
     ManifestBreakingChangeError,
     ManifestUnavailableError,
@@ -258,6 +261,24 @@ def register_domain_errors(errors: ErrorRegistry) -> ErrorRegistry:
         http_status=503,
         code="DIRECTORY_NOT_CONFIGURED",
         message="No identity directory is configured.",
+    )
+    errors.register(
+        LastOperatorProtectedError,
+        http_status=409,
+        code="LAST_OPERATOR_PROTECTED",
+        message="The last active platform operator cannot be demoted or disabled.",
+    )
+    errors.register(
+        BreakGlassTicketInvalidError,
+        http_status=401,
+        code="BREAK_GLASS_TICKET_INVALID",
+        message="The break-glass recovery ticket is invalid, expired or already used.",
+    )
+    errors.register(
+        DelegatedAdminForbiddenError,
+        http_status=403,
+        code="ADMIN_FORBIDDEN",
+        message="This administrative action exceeds your delegated tenant authority.",
     )
     return errors
 

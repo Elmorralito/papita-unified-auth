@@ -168,6 +168,9 @@ class TenantMembershipModel(TenantOwnedMixin, TimestampMixin, Base):
     )
     membership_kind: Mapped[str] = mapped_column(String(32), nullable=False, default="internal")
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="invited")
+    tenant_admin: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     invited_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

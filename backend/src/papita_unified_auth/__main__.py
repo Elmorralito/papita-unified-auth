@@ -1,4 +1,4 @@
-"""Container entrypoint: ``papita-unified-auth api`` | ``relay`` | ``migrate`` | ``bootstrap-operator``."""
+"""CLI entrypoint: ``api`` | ``relay`` | ``migrate`` | ``bootstrap-operator`` | ``revoke-operator``."""
 
 from __future__ import annotations
 
@@ -54,17 +54,19 @@ def _relay() -> int:
 
 def _migrate() -> int:
     """Apply every pending Alembic migration (the pre-deploy Job runs this)."""
+    from pathlib import Path  # noqa: PLC0415
+
     from alembic import command  # noqa: PLC0415
     from alembic.config import Config  # noqa: PLC0415
 
-    config = Config()
-    config.set_main_option("script_location", "papita_unified_auth:migrations")
-    command.upgrade(config, "head")
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(__file__).resolve().parent / "migrations"))
+    command.upgrade(cfg, "head")
     return 0
 
 
 def _bootstrap_operator(args: argparse.Namespace) -> int:
-    """Create the first platform operator from an email and their Cognito ``sub``."""
+    """Create or promote the first platform operator from the command line."""
     from papita.data import TenantSessionFactory, build_engine  # noqa: PLC0415
     from sqlalchemy.exc import IntegrityError  # noqa: PLC0415
     from sqlalchemy.orm import sessionmaker  # noqa: PLC0415
@@ -104,28 +106,124 @@ def _bootstrap_operator(args: argparse.Namespace) -> int:
     return 0
 
 
+def _revoke_operator(args: argparse.Namespace) -> int:
+    """Break-glass demotion of a platform operator and immediate Redis session eviction."""
+    import redis  # noqa: PLC0415
+    from papita.core.errors import ServiceUnavailableError  # noqa: PLC0415
+    from papita.data import TenantSessionFactory, build_engine  # noqa: PLC0415
+    from sqlalchemy.orm import sessionmaker  # noqa: PLC0415
+
+    from papita_unified_auth.infrastructure.bootstrap import revoke_operator  # noqa: PLC0415
+    from papita_unified_auth.infrastructure.database import TENANCY  # noqa: PLC0415
+    from papita_unified_auth.infrastructure.wiring import build_broker_sessions  # noqa: PLC0415
+    from papita_unified_auth.settings import get_settings  # noqa: PLC0415
+
+    settings = get_settings()
+    engine = build_engine(settings.database_url, application_name=f"{settings.service_name}-revoke-operator")
+    sessions = TenantSessionFactory(sessionmaker(engine, expire_on_commit=False), TENANCY)
+    client = redis.Redis.from_url(
+        settings.redis_url.get_secret_value(), socket_timeout=2, socket_connect_timeout=2
+    )
+    try:
+        principal_id, changed = revoke_operator(sessions, email=args.email)
+        revoked = build_broker_sessions(settings, client).revoke_all(principal_id)
+    except ValueError as exc:
+        print(f"revoke-operator refused: {exc}", file=sys.stderr)
+        return 2
+    except ServiceUnavailableError:
+        print(
+            "revoke-operator: database flag cleared, but Redis sessions could not be evicted; re-run",
+            file=sys.stderr,
+        )
+        return 2
+    finally:
+        client.close()
+        engine.dispose()
+    print(f"platform operator revoked: {principal_id} (changed={changed}, sessions_revoked={revoked})")
+    return 0
+
+
+def _break_glass_ticket(args: argparse.Namespace) -> int:
+    """Mint a single-use LAN break-glass recovery ticket for an active platform operator."""
+    import redis  # noqa: PLC0415
+    from papita.core.errors import ServiceUnavailableError  # noqa: PLC0415
+    from papita.data import TenantSessionFactory, build_engine  # noqa: PLC0415
+    from papita.redis import KeyBuilder  # noqa: PLC0415
+    from sqlalchemy.orm import sessionmaker  # noqa: PLC0415
+
+    from papita_unified_auth.infrastructure.bootstrap import prepare_break_glass_operator  # noqa: PLC0415
+    from papita_unified_auth.infrastructure.database import TENANCY  # noqa: PLC0415
+    from papita_unified_auth.infrastructure.redis_sso import RedisBreakGlassTicketStore  # noqa: PLC0415
+    from papita_unified_auth.infrastructure.wiring import APP_NAME  # noqa: PLC0415
+    from papita_unified_auth.settings import get_settings  # noqa: PLC0415
+
+    settings = get_settings()
+    engine = build_engine(settings.database_url, application_name=f"{settings.service_name}-break-glass")
+    sessions = TenantSessionFactory(sessionmaker(engine, expire_on_commit=False), TENANCY)
+    client = redis.Redis.from_url(
+        settings.redis_url.get_secret_value(), socket_timeout=2, socket_connect_timeout=2
+    )
+    keys = KeyBuilder(APP_NAME, settings.environment.value)
+    try:
+        principal_id = prepare_break_glass_operator(sessions, email=args.email, ttl_seconds=args.ttl_seconds)
+        ticket = RedisBreakGlassTicketStore(client, keys).issue(
+            principal_id=principal_id, ttl_seconds=args.ttl_seconds
+        )
+    except ValueError as exc:
+        print(f"break-glass-ticket refused: {exc}", file=sys.stderr)
+        return 2
+    except ServiceUnavailableError:
+        print("break-glass-ticket refused: Redis session store is unavailable", file=sys.stderr)
+        return 2
+    finally:
+        client.close()
+        engine.dispose()
+    print(f"break-glass ticket ready for {principal_id} (lan-only, expires in {args.ttl_seconds}s):")
+    print(ticket)
+    return 0
+
+
 COMMANDS = {
     "api": _api,
     "relay": _relay,
     "migrate": _migrate,
 }
 BOOTSTRAP_OPERATOR = "bootstrap-operator"
+REVOKE_OPERATOR = "revoke-operator"
+BREAK_GLASS_TICKET = "break-glass-ticket"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one command and return its exit status."""
     parser = argparse.ArgumentParser(prog="papita-unified-auth")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    parser.add_argument("command", choices=sorted([*COMMANDS, BOOTSTRAP_OPERATOR]))
-    parser.add_argument("--email", help="bootstrap-operator: the operator's email")
+    parser.add_argument(
+        "command",
+        choices=sorted([*COMMANDS, BOOTSTRAP_OPERATOR, REVOKE_OPERATOR, BREAK_GLASS_TICKET]),
+    )
+    parser.add_argument("--email", help="operator email for bootstrap/revoke/break-glass commands")
     parser.add_argument("--subject", help="bootstrap-operator: the operator's Cognito sub")
     parser.add_argument("--display-name", help="bootstrap-operator: name shown in the console")
+    parser.add_argument(
+        "--ttl-seconds",
+        type=int,
+        default=300,
+        help="break-glass-ticket: lifetime in seconds (60..900, default 300)",
+    )
     args = parser.parse_args(argv)
     if args.command in COMMANDS:
         return COMMANDS[args.command]()
-    if not (args.email and args.subject):
-        parser.error("bootstrap-operator needs --email and --subject")
-    return _bootstrap_operator(args)
+    if args.command == BOOTSTRAP_OPERATOR:
+        if not (args.email and args.subject):
+            parser.error("bootstrap-operator needs --email and --subject")
+        return _bootstrap_operator(args)
+    if args.command == REVOKE_OPERATOR:
+        if not args.email:
+            parser.error("revoke-operator needs --email")
+        return _revoke_operator(args)
+    if not args.email:
+        parser.error("break-glass-ticket needs --email")
+    return _break_glass_ticket(args)
 
 
 if __name__ == "__main__":

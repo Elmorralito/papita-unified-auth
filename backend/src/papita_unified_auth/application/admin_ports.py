@@ -17,7 +17,7 @@ from papita_unified_auth.application.registry_ports import (
     RegistryTx,
     SubscribedApp,
 )
-from papita_unified_auth.domain.entities import MembershipKind
+from papita_unified_auth.domain.entities import MembershipKind, MfaEnrollmentStatus
 from papita_unified_auth.domain.registry import ScopeRecord
 from papita_unified_auth.domain.zones import NetworkZone
 
@@ -81,6 +81,7 @@ class PrincipalRecord:
     email: str
     display_name: str
     status: str
+    platform_operator: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +90,28 @@ class LinkedIdentity:
 
     issuer: str
     subject: str
+    provider: str = "cognito"
+    linked_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedIdentityView:
+    """Safe representation of a linked upstream identity without exposing raw ``subject``."""
+
+    provider: str
+    issuer: str
+    linked_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SyncStatusView:
+    """Outbox grant-sync delivery health for one ``(tenant, application)`` pair."""
+
+    app_slug: str
+    last_sync_revision: int
+    pending_outbox_count: int
+    oldest_pending_age_seconds: int | None
+    last_delivery_error_class: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +147,9 @@ class MemberRecord:
     kind: MembershipKind
     status: str
     expires_at: datetime | None
+    tenant_admin: bool = False
+    mfa_status: MfaEnrollmentStatus = MfaEnrollmentStatus.UNKNOWN
+    linked_identities: tuple[LinkedIdentityView, ...] = ()
 
 
 # --- ports ------------------------------------------------------------------------------------
@@ -195,6 +221,14 @@ class AdminTx(RegistryTx, Protocol):
         """Move a membership to ``status``."""
         ...
 
+    def set_membership_tenant_admin(self, membership_id: UUID, *, tenant_admin: bool) -> None:
+        """Promote or demote a tenant membership's delegated ``tenant_admin`` flag."""
+        ...
+
+    def outbox_sync_metrics(self, app_id: UUID, *, now: datetime) -> tuple[int, int | None, str | None]:
+        """Return ``(pending_count, oldest_pending_age_seconds, last_error_class)`` for ``app_id``."""
+        ...
+
     def list_audit(
         self, audit_filter: AuditFilter, *, after: AuditPosition | None, limit: int
     ) -> tuple[AuditRecord, ...]:
@@ -257,4 +291,29 @@ class AdminStorePort(Protocol):
 
     def set_principal_status(self, principal_id: UUID, status: str) -> None:
         """Move a principal to ``status``."""
+        ...
+
+    def list_platform_operators(self) -> tuple[PrincipalRecord, ...]:
+        """Every principal flagged ``platform_operator``, ordered by email."""
+        ...
+
+    def count_active_platform_operators(self, *, excluding: UUID | None = None) -> int:
+        """Count principals with ``platform_operator = true`` and ``status = 'active'``."""
+        ...
+
+    def set_platform_operator(
+        self,
+        principal_id: UUID,
+        *,
+        platform_operator: bool,
+        audit: AuditEntry,
+        require_remaining_active: bool = True,
+    ) -> tuple[PrincipalRecord, bool]:
+        """Set ``platform_operator`` and record ``audit`` atomically under ``SYSTEM_AUDIT_TENANT_ID``.
+
+        Raises:
+            RegistryEntityNotFoundError: when ``principal_id`` does not exist.
+            LastOperatorProtectedError: when ``require_remaining_active`` is true and this change
+                would leave zero active platform operators.
+        """
         ...

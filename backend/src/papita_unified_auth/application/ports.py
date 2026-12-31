@@ -46,6 +46,10 @@ class IdentityDirectoryPort(Protocol):
         """Invalidate every upstream session and refresh token of ``subject`` without disabling them."""
         ...
 
+    def mfa_enrolled(self, *, subject: str) -> bool | None:
+        """Return whether ``subject`` has a second factor enrolled, or ``None`` if undetermined."""
+        ...
+
 
 @dataclass(frozen=True, slots=True)
 class UpstreamIdentity:
@@ -136,6 +140,7 @@ class BrokerSessionRecord:
     principal_id: UUID
     tenant_id: UUID
     mfa_verified: bool
+    admin_session: bool = False
 
 
 class RefusalAuditBudgetPort(Protocol):
@@ -149,7 +154,14 @@ class RefusalAuditBudgetPort(Protocol):
 class BrokerSessionPort(Protocol):
     """Fail-closed server-side session store behind ``__Host-pua_sso``."""
 
-    def create(self, *, principal_id: UUID, tenant_id: UUID, mfa_verified: bool) -> str:
+    def create(
+        self,
+        *,
+        principal_id: UUID,
+        tenant_id: UUID,
+        mfa_verified: bool,
+        admin_session: bool = False,
+    ) -> str:
         """Start a session and return its id."""
         ...
 
@@ -194,6 +206,26 @@ class PrincipalView:
     active: bool
     awaiting_first_sign_in: bool = False
     platform_operator: bool = False
+    administered_tenant_ids: frozenset[UUID] = frozenset()
+
+
+@dataclass(frozen=True, slots=True)
+class BreakGlassTicket:
+    """Single-use LAN break-glass recovery ticket issued from the CLI."""
+
+    principal_id: UUID
+
+
+class BreakGlassTicketStorePort(Protocol):
+    """Atomic single-use store for LAN-only operator break-glass tickets."""
+
+    def issue(self, *, principal_id: UUID, ttl_seconds: int) -> str:
+        """Persist a single-use recovery ticket and return its plaintext secret once."""
+        ...
+
+    def consume_once(self, ticket: str) -> BreakGlassTicket | None:
+        """Atomically read and delete ``ticket``; ``None`` when absent, expired or replayed."""
+        ...
 
 
 class BrokerRepositoryPort(Protocol):
@@ -213,6 +245,10 @@ class BrokerRepositoryPort(Protocol):
 
     def find_principal_by_identity(self, issuer: str, subject: str) -> PrincipalView | None:
         """Principal linked to the upstream ``(issuer, subject)`` pair."""
+        ...
+
+    def get_principal_view(self, principal_id: UUID) -> PrincipalView | None:
+        """Principal lookup by id for console/break-glass verification."""
         ...
 
     def activate_first_sign_in(self, *, tenant_id: UUID, principal_id: UUID) -> None:

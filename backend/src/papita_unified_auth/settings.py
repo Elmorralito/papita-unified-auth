@@ -37,6 +37,8 @@ class AppSettings(PlatformSettings):
     app_identity_private_key: SecretStr | None = Field(default=None, repr=False)
     sso_session_idle_seconds: int = Field(default=3600, ge=300, le=86400)
     sso_session_absolute_seconds: int = Field(default=28800, ge=3600, le=604800)
+    admin_session_idle_seconds: int = Field(default=900, ge=300, le=14400)
+    admin_session_absolute_seconds: int = Field(default=7200, ge=900, le=43200)
 
     # Grant sync: the master secret every per-application webhook key is derived from. Unset
     # means the relay worker refuses to start; the API still records batches in the outbox.

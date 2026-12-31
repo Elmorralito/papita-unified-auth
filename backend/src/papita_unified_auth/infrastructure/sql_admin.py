@@ -6,12 +6,14 @@ session. People and their upstream identities are global (Ring 1) and use audite
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from uuid import UUID
 
 from papita.data import TenantSessionFactory
+from papita.data.outbox import DEAD, PENDING
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -34,11 +36,17 @@ from papita_unified_auth.application.registry_ports import (
     MembershipView,
     SubscribedApp,
 )
+from papita_unified_auth.domain.apps import SYSTEM_AUDIT_TENANT_ID
 from papita_unified_auth.domain.entities import MembershipKind
-from papita_unified_auth.domain.errors import AlreadyExistsError
+from papita_unified_auth.domain.errors import (
+    AlreadyExistsError,
+    LastOperatorProtectedError,
+    RegistryEntityNotFoundError,
+)
 from papita_unified_auth.domain.registry import ScopeRecord
 from papita_unified_auth.domain.zones import NetworkZone, parse_zone_set
 from papita_unified_auth.infrastructure.models import (
+    OUTBOX_TABLE,
     AppRegistrationModel,
     AuditEventModel,
     ChannelAccessPolicyModel,
@@ -51,6 +59,7 @@ from papita_unified_auth.infrastructure.models import (
     TenantModel,
 )
 from papita_unified_auth.infrastructure.sql_registry import (
+    GRANT_SYNC_TOPIC,
     SqlRegistryTx,
     _aware,
     _grant_view,
@@ -58,6 +67,36 @@ from papita_unified_auth.infrastructure.sql_registry import (
 )
 
 _COGNITO_PROVIDER = "cognito"
+_ERROR_CLASS_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_HTTP_ANSWER_RE = re.compile(r"the application answered (\d{3})\b")
+_DELIVERY_FAILED_RE = re.compile(r"delivery failed: ([A-Za-z_][A-Za-z0-9_]{0,63})\b")
+
+
+def _sanitize_outbox_error_class(last_error: str | None) -> str | None:
+    """Extract only a closed error class label from ``outbox_events.last_error`` (never URLs or payloads)."""
+    if not last_error:
+        return None
+    head, sep, detail = last_error.partition(":")
+    prefix = head.strip()
+    rest = detail.strip() if sep else ""
+    http_match = _HTTP_ANSWER_RE.search(rest)
+    delivery_match = _DELIVERY_FAILED_RE.search(rest)
+    result = "DeliveryFailed"
+    if http_match is not None:
+        result = f"HttpStatus{http_match.group(1)}"
+    elif delivery_match is not None:
+        result = delivery_match.group(1)
+    elif rest == "the application has no sync webhook registered":
+        result = "WebhookNotConfigured"
+    elif rest in {
+        "the sync webhook must use https",
+        "the sync webhook target is not permitted",
+        "the sync webhook host could not be resolved",
+    }:
+        result = "WebhookTargetBlocked"
+    elif _ERROR_CLASS_RE.fullmatch(prefix):
+        result = prefix
+    return result
 
 
 def _policy_view(row: ChannelAccessPolicyModel) -> ChannelPolicyView:
@@ -94,7 +133,11 @@ def _tenant_record(row: TenantModel) -> TenantRecord:
 
 def _principal_record(row: PrincipalModel) -> PrincipalRecord:
     return PrincipalRecord(
-        principal_id=row.id, email=row.primary_email, display_name=row.display_name, status=row.status
+        principal_id=row.id,
+        email=row.primary_email,
+        display_name=row.display_name,
+        status=row.status,
+        platform_operator=bool(row.platform_operator),
     )
 
 
@@ -188,6 +231,7 @@ class SqlAdminTx(SqlRegistryTx):
                 kind=MembershipKind(membership.membership_kind),
                 status=membership.status,
                 expires_at=_aware(membership.expires_at),
+                tenant_admin=bool(membership.tenant_admin),
             )
             for membership, principal in rows
         )
@@ -279,6 +323,7 @@ class SqlAdminTx(SqlRegistryTx):
             kind=MembershipKind(row.membership_kind),
             status=row.status,
             expires_at=_aware(row.expires_at),
+            tenant_admin=bool(row.tenant_admin),
         )
 
     def add_membership(
@@ -312,6 +357,60 @@ class SqlAdminTx(SqlRegistryTx):
             )
             .values(status=status)
         )
+
+    def set_membership_tenant_admin(self, membership_id: UUID, *, tenant_admin: bool) -> None:
+        """Set a membership's delegated ``tenant_admin`` flag."""
+        self._s.execute(
+            update(TenantMembershipModel)
+            .where(
+                TenantMembershipModel.tenant_id == self._tenant_id,
+                TenantMembershipModel.id == membership_id,
+            )
+            .values(tenant_admin=tenant_admin)
+        )
+
+    def outbox_sync_metrics(self, app_id: UUID, *, now: datetime) -> tuple[int, int | None, str | None]:
+        """Count pending outbox events and extract oldest age + sanitized error class for ``app_id``."""
+        t = OUTBOX_TABLE.c
+        rows = (
+            self._s.execute(
+                select(t.tenant_id, t.status, t.payload, t.created_at, t.last_error).where(
+                    t.topic == GRANT_SYNC_TOPIC,
+                    t.status.in_((PENDING, DEAD)),
+                    or_(t.tenant_id == str(self._tenant_id), t.tenant_id.is_(None)),
+                )
+            )
+            .mappings()
+            .all()
+        )
+        target_app = str(app_id)
+        target_tenant = str(self._tenant_id)
+        pending_created: list[datetime] = []
+        errored: list[tuple[datetime, str]] = []
+        for row in rows:
+            payload = row["payload"]
+            if not isinstance(payload, dict) or str(payload.get("app_id")) != target_app:
+                continue
+            batch = payload.get("batch")
+            batch_tenant = batch.get("tenant_id") if isinstance(batch, dict) else None
+            row_tenant = row["tenant_id"] or batch_tenant
+            if str(row_tenant) != target_tenant:
+                continue
+            created = _aware(row["created_at"]) or now
+            if row["status"] == PENDING:
+                pending_created.append(created)
+            if row["last_error"]:
+                errored.append((created, str(row["last_error"])))
+        pending_count = len(pending_created)
+        oldest_age: int | None = None
+        if pending_created:
+            oldest = min(pending_created)
+            oldest_age = max(0, int((now - oldest).total_seconds()))
+        last_error_class: str | None = None
+        if errored:
+            _, latest_raw = max(errored, key=lambda item: item[0])
+            last_error_class = _sanitize_outbox_error_class(latest_raw)
+        return pending_count, oldest_age, last_error_class
 
     def list_audit(
         self, audit_filter: AuditFilter, *, after: AuditPosition | None, limit: int
@@ -460,7 +559,15 @@ class SqlAdminStore:
                 .where(ExternalIdentityModel.principal_id == principal_id)
                 .order_by(ExternalIdentityModel.linked_at, ExternalIdentityModel.id)
             )
-            return tuple(LinkedIdentity(issuer=row.issuer, subject=row.subject) for row in rows)
+            return tuple(
+                LinkedIdentity(
+                    issuer=row.issuer,
+                    subject=row.subject,
+                    provider=row.provider,
+                    linked_at=_aware(row.linked_at),
+                )
+                for row in rows
+            )
 
     def set_principal_status(self, principal_id: UUID, status: str) -> None:
         """Move a principal to ``status``."""
@@ -471,3 +578,69 @@ class SqlAdminStore:
             session.execute(
                 update(PrincipalModel).where(PrincipalModel.id == principal_id).values(status=status)
             )
+
+    def list_platform_operators(self) -> tuple[PrincipalRecord, ...]:
+        """Every principal flagged ``platform_operator``, ordered by email."""
+        with self._sessions.unscoped_session(reason="administration operator listing") as session:
+            rows = session.scalars(
+                select(PrincipalModel)
+                .where(PrincipalModel.platform_operator.is_(True))
+                .order_by(PrincipalModel.primary_email)
+            )
+            return tuple(_principal_record(row) for row in rows)
+
+    def count_active_platform_operators(self, *, excluding: UUID | None = None) -> int:
+        """Count active ``platform_operator`` rows, optionally excluding ``excluding``."""
+        with self._sessions.unscoped_session(reason="administration active operator count") as session:
+            query = (
+                select(func.count())
+                .select_from(PrincipalModel)
+                .where(
+                    PrincipalModel.platform_operator.is_(True),
+                    PrincipalModel.status == "active",
+                )
+            )
+            if excluding is not None:
+                query = query.where(PrincipalModel.id != excluding)
+            return int(session.scalar(query) or 0)
+
+    def set_platform_operator(
+        self,
+        principal_id: UUID,
+        *,
+        platform_operator: bool,
+        audit: AuditEntry,
+        require_remaining_active: bool = True,
+    ) -> tuple[PrincipalRecord, bool]:
+        """Atomically update ``platform_operator`` with row lock and platform audit."""
+        with self._sessions.tenant_session(SYSTEM_AUDIT_TENANT_ID) as session, session.begin():
+            active_ops = list(
+                session.scalars(
+                    select(PrincipalModel).where(PrincipalModel.platform_operator.is_(True)).with_for_update()
+                )
+            )
+            target = next((row for row in active_ops if row.id == principal_id), None)
+            if target is None:
+                target = session.scalars(
+                    select(PrincipalModel).where(PrincipalModel.id == principal_id).with_for_update()
+                ).one_or_none()
+            if target is None:
+                raise RegistryEntityNotFoundError("the principal does not exist")
+            if (
+                not platform_operator
+                and require_remaining_active
+                and target.platform_operator
+                and target.status == "active"
+            ):
+                remaining = sum(
+                    1
+                    for row in active_ops
+                    if row.id != principal_id and row.platform_operator and row.status == "active"
+                )
+                if remaining == 0:
+                    raise LastOperatorProtectedError("cannot demote the last active platform operator")
+            changed = bool(target.platform_operator) != platform_operator
+            if changed:
+                target.platform_operator = platform_operator
+                SqlAdminTx(session, SYSTEM_AUDIT_TENANT_ID).record_audit(audit)
+            return _principal_record(target), changed

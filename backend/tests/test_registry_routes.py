@@ -44,9 +44,13 @@ class FakeAdmins:
 
     def __init__(self) -> None:
         self.operators: set[UUID] = set()
+        self.tenant_admins: dict[UUID, set[UUID]] = {}
 
     def is_platform_operator(self, principal_id: UUID) -> bool:
         return principal_id in self.operators
+
+    def administered_tenant_ids(self, principal_id: UUID) -> frozenset[UUID]:
+        return frozenset(self.tenant_admins.get(principal_id, set()))
 
 
 @dataclass

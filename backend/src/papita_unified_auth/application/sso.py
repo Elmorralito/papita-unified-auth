@@ -14,6 +14,7 @@ from uuid import UUID
 from papita_unified_auth.application.ports import (
     OPERATOR_PURPOSE,
     AuthzCodeStorePort,
+    BreakGlassTicketStorePort,
     BrokerRepositoryPort,
     BrokerSessionPort,
     Clock,
@@ -31,6 +32,7 @@ from papita_unified_auth.domain.apps import SYSTEM_AUDIT_TENANT_ID
 from papita_unified_auth.domain.errors import (
     AppMismatchError,
     AuthorizationCodeInvalidError,
+    BreakGlassTicketInvalidError,
     ChannelZoneDeniedError,
     DomainError,
     IdentityNotProvisionedError,
@@ -69,6 +71,7 @@ class CallbackOutcome:
 
     redirect_url: str
     session_id: str
+    admin_session: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,11 +354,13 @@ class CompleteCognitoCallback:
     def _complete_operator(
         self, transaction: LoginTransaction, principal: PrincipalView, mfa_verified: bool
     ) -> CallbackOutcome:
-        """Open a console session only for an active platform operator with a second factor.
+        """Open a console session for an active platform operator or delegated tenant admin with MFA.
 
-        Every refusal is audited on the platform trail before the error propagates, and no session
-        exists until all checks pass. The per-request admin gate checks the same facts again.
+        Every refusal is audited before the error propagates, and no session exists until all
+        checks pass. The per-request admin gate checks the same facts again.
         """
+        is_operator = principal.platform_operator
+        admin_tenants = principal.administered_tenant_ids
 
         def audit(action: str) -> None:
             self._context.repository.record_audit(
@@ -366,20 +371,32 @@ class CompleteCognitoCallback:
                 target_id=_OPERATOR_TARGET[1],
                 zone=transaction.zone,
             )
+            if not is_operator:
+                for tenant_id in sorted(admin_tenants):
+                    self._context.repository.record_audit(
+                        tenant_id=tenant_id,
+                        principal_id=principal.principal_id,
+                        action=action,
+                        target_type=_OPERATOR_TARGET[0],
+                        target_id=_OPERATOR_TARGET[1],
+                        zone=transaction.zone,
+                    )
 
         if not principal.active:
             audit("operator.denied")
             raise PrincipalInactiveError("the principal is not active")
-        if not principal.platform_operator:
+        if not is_operator and not admin_tenants:
             audit("operator.denied")
-            raise OperatorRequiredError("the console is limited to platform operators")
+            raise OperatorRequiredError("the console is limited to platform operators and tenant admins")
         if not mfa_verified:
             audit("operator.denied")
             raise MfaRequiredForZoneError("the console requires a multi-factor sign-in")
+        session_tenant = SYSTEM_AUDIT_TENANT_ID if is_operator else min(admin_tenants, key=str)
         session_id = self._sessions.create(
             principal_id=principal.principal_id,
-            tenant_id=SYSTEM_AUDIT_TENANT_ID,
+            tenant_id=session_tenant,
             mfa_verified=True,
+            admin_session=True,
         )
         try:
             audit("operator.signed_in")
@@ -387,7 +404,78 @@ class CompleteCognitoCallback:
             # Fail closed: a console session without its sign-in record must not survive.
             self._sessions.revoke(session_id)
             raise
-        return CallbackOutcome(redirect_url=transaction.client_redirect_uri, session_id=session_id)
+        return CallbackOutcome(
+            redirect_url=transaction.client_redirect_uri,
+            session_id=session_id,
+            admin_session=True,
+        )
+
+
+class RedeemBreakGlassTicket:
+    """Redeem a CLI-issued single-use break-glass ticket on the management LAN during WAN outages."""
+
+    def __init__(
+        self,
+        *,
+        context: SsoContext,
+        tickets: BreakGlassTicketStorePort,
+        sessions: BrokerSessionPort,
+    ) -> None:
+        self._context = context
+        self._tickets = tickets
+        self._sessions = sessions
+
+    def execute(self, *, ticket: str, zone: NetworkZone) -> str:
+        """Consume ``ticket`` on ``lan`` only and return a console session id.
+
+        Raises:
+            ChannelZoneDeniedError: when called outside ``lan``.
+            BreakGlassTicketInvalidError: when the ticket is unknown, expired, replayed or its
+                principal is no longer an active platform operator.
+        """
+        if zone != "lan":
+            raise ChannelZoneDeniedError("break-glass recovery is restricted strictly to the lan zone")
+        consumed = self._tickets.consume_once(ticket)
+        if consumed is None:
+            self._context.repository.record_audit(
+                tenant_id=SYSTEM_AUDIT_TENANT_ID,
+                principal_id=None,
+                action="operator.break_glass_denied",
+                target_type=_OPERATOR_TARGET[0],
+                target_id=_OPERATOR_TARGET[1],
+                zone=zone,
+            )
+            raise BreakGlassTicketInvalidError("the break-glass ticket is unknown, expired or already used")
+        principal = self._context.repository.get_principal_view(consumed.principal_id)
+        if principal is None or not principal.active or not principal.platform_operator:
+            self._context.repository.record_audit(
+                tenant_id=SYSTEM_AUDIT_TENANT_ID,
+                principal_id=None if principal is None else principal.principal_id,
+                action="operator.break_glass_denied",
+                target_type=_OPERATOR_TARGET[0],
+                target_id=_OPERATOR_TARGET[1],
+                zone=zone,
+            )
+            raise BreakGlassTicketInvalidError("the break-glass principal is not an active platform operator")
+        session_id = self._sessions.create(
+            principal_id=principal.principal_id,
+            tenant_id=SYSTEM_AUDIT_TENANT_ID,
+            mfa_verified=True,
+            admin_session=True,
+        )
+        try:
+            self._context.repository.record_audit(
+                tenant_id=SYSTEM_AUDIT_TENANT_ID,
+                principal_id=principal.principal_id,
+                action="operator.break_glass_signed_in",
+                target_type=_OPERATOR_TARGET[0],
+                target_id=_OPERATOR_TARGET[1],
+                zone=zone,
+            )
+        except Exception:
+            self._sessions.revoke(session_id)
+            raise
+        return session_id
 
 
 class ExchangeSsoCode:

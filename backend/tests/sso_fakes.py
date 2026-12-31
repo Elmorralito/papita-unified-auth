@@ -17,6 +17,7 @@ from papita.auth.tokens import TokenService
 from papita.redis import RateLimitDecision
 
 from papita_unified_auth.application.ports import (
+    BreakGlassTicket,
     BrokerSessionRecord,
     IssuedAuthzCode,
     LoginTransaction,
@@ -29,6 +30,7 @@ from papita_unified_auth.application.sso import (
     CompleteCognitoCallback,
     ExchangeSsoCode,
     LogoutSso,
+    RedeemBreakGlassTicket,
     RenewChannelTicket,
     SsoContext,
     StartOperatorSignIn,
@@ -121,13 +123,21 @@ class FakeSessions:
     def __init__(self) -> None:
         self.items: dict[str, BrokerSessionRecord] = {}
 
-    def create(self, *, principal_id: UUID, tenant_id: UUID, mfa_verified: bool) -> str:
+    def create(
+        self,
+        *,
+        principal_id: UUID,
+        tenant_id: UUID,
+        mfa_verified: bool,
+        admin_session: bool = False,
+    ) -> str:
         session_id = secrets.token_urlsafe(32)
         self.items[session_id] = BrokerSessionRecord(
             session_id=session_id,
             principal_id=principal_id,
             tenant_id=tenant_id,
             mfa_verified=mfa_verified,
+            admin_session=admin_session,
         )
         return session_id
 
@@ -163,6 +173,22 @@ class FakeUpstream:
         return self.identity
 
 
+class FakeBreakGlassTickets:
+    """Single-use break-glass tickets held in a dict."""
+
+    def __init__(self) -> None:
+        self._items: dict[str, UUID] = {}
+
+    def issue(self, *, principal_id: UUID, ttl_seconds: int = 300) -> str:
+        ticket = secrets.token_urlsafe(32)
+        self._items[ticket] = principal_id
+        return ticket
+
+    def consume_once(self, ticket: str) -> BreakGlassTicket | None:
+        principal_id = self._items.pop(ticket, None)
+        return None if principal_id is None else BreakGlassTicket(principal_id=principal_id)
+
+
 @dataclass
 class FakeRepository:
     """Broker read model and audit sink backed by plain collections."""
@@ -174,6 +200,7 @@ class FakeRepository:
     principal_active: bool = True
     awaiting_first_sign_in: bool = False
     platform_operator: bool = False
+    administered_tenant_ids: frozenset[UUID] = frozenset()
     activations: list[tuple[UUID, UUID]] = field(default_factory=list)
     audit: list[dict[str, Any]] = field(default_factory=list)
     m2m_hashes: dict[str, str] = field(default_factory=dict)
@@ -196,6 +223,18 @@ class FakeRepository:
             active=self.principal_active and not self.awaiting_first_sign_in,
             awaiting_first_sign_in=self.awaiting_first_sign_in,
             platform_operator=self.platform_operator,
+            administered_tenant_ids=self.administered_tenant_ids,
+        )
+
+    def get_principal_view(self, principal_id: UUID) -> PrincipalView | None:
+        if principal_id != self.principal_id:
+            return None
+        return PrincipalView(
+            principal_id=self.principal_id,
+            active=self.principal_active and not self.awaiting_first_sign_in,
+            awaiting_first_sign_in=self.awaiting_first_sign_in,
+            platform_operator=self.platform_operator,
+            administered_tenant_ids=self.administered_tenant_ids,
         )
 
     def activate_first_sign_in(self, *, tenant_id: UUID, principal_id: UUID) -> None:
@@ -230,10 +269,13 @@ class Harness:
     transactions: FakeTransactions
     codes: FakeCodes
     sessions: FakeSessions
+    break_glass_tickets: FakeBreakGlassTickets
     tokens: TokenService
+    context: SsoContext
     start: StartSsoAuthorize
     start_operator: StartOperatorSignIn
     complete: CompleteCognitoCallback
+    redeem_break_glass: RedeemBreakGlassTicket
     exchange: ExchangeSsoCode
     renew: RenewChannelTicket
     logout: LogoutSso
@@ -288,6 +330,7 @@ def make_harness(
     transactions = FakeTransactions()
     codes = FakeCodes()
     sessions = FakeSessions()
+    break_glass_tickets = FakeBreakGlassTickets()
     tokens = build_token_service(
         issuer=ISSUER,
         channel_private_key=ec_private_pem(),
@@ -300,7 +343,9 @@ def make_harness(
         transactions=transactions,
         codes=codes,
         sessions=sessions,
+        break_glass_tickets=break_glass_tickets,
         tokens=tokens,
+        context=context,
         start=StartSsoAuthorize(context=context, transactions=transactions, upstream=upstream),
         start_operator=StartOperatorSignIn(transactions=transactions, upstream=upstream),
         complete=CompleteCognitoCallback(
@@ -310,6 +355,11 @@ def make_harness(
             codes=codes,
             sessions=sessions,
             refusal_audit=FakeRefusalAuditBudget(limit=5),
+        ),
+        redeem_break_glass=RedeemBreakGlassTicket(
+            context=context,
+            tickets=break_glass_tickets,
+            sessions=sessions,
         ),
         exchange=ExchangeSsoCode(context=context, codes=codes, sessions=sessions),
         renew=RenewChannelTicket(context=context, sessions=sessions),
@@ -356,8 +406,10 @@ def make_services(h: Harness) -> SsoServices:
         renew=h.renew,
         logout=h.logout,
         authorize_limiter=AllowAllLimiter(),  # type: ignore[arg-type]
+        operator_login_limiter=AllowAllLimiter(),  # type: ignore[arg-type]
         callback_limiter=AllowAllLimiter(),  # type: ignore[arg-type]
         logout_limiter=AllowAllLimiter(),  # type: ignore[arg-type]
         token_limiter=AllowAllLimiter(),  # type: ignore[arg-type]
         session_cookie_max_age=3600,
+        admin_session_cookie_max_age=900,
     )

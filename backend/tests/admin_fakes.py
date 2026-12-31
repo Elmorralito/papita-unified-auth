@@ -31,9 +31,15 @@ from papita_unified_auth.application.registry_ports import (
     SubscriptionView,
 )
 from papita_unified_auth.domain.entities import MembershipKind
-from papita_unified_auth.domain.errors import AlreadyExistsError, DirectoryUnavailableError
+from papita_unified_auth.domain.errors import (
+    AlreadyExistsError,
+    DirectoryUnavailableError,
+    LastOperatorProtectedError,
+    RegistryEntityNotFoundError,
+)
 from papita_unified_auth.domain.registry import ScopeRecord
 from papita_unified_auth.domain.zones import NetworkZone
+from papita_unified_auth.infrastructure.sql_admin import _sanitize_outbox_error_class
 from registry_fakes import NOW, FakeTx, MemberRow, MutableClock, OutboxRow, TenantState, World
 from sso_fakes import FakeSessions
 
@@ -95,15 +101,24 @@ class AdminWorld(World):
         email: str | None = None,
         kind: MembershipKind = MembershipKind.INTERNAL,
         expires_at: datetime | None = None,
+        tenant_admin: bool = False,
+        platform_operator: bool = False,
     ) -> MemberRow:
         member = self.add_member(
             tenant_id, kind=kind, status=membership_status, expires_at=expires_at, email=email
         )
         member.principal_active = status == "active"
+        member.tenant_admin = tenant_admin
         self.principals[member.principal_id] = PrincipalRecord(
-            member.principal_id, member.email, member.display_name, status
+            member.principal_id,
+            member.email,
+            member.display_name,
+            status,
+            platform_operator=platform_operator,
         )
-        self.identities[member.principal_id] = [LinkedIdentity(ISSUER, f"sub-{member.principal_id.hex[:12]}")]
+        self.identities[member.principal_id] = [
+            LinkedIdentity(ISSUER, f"sub-{member.principal_id.hex[:12]}", provider="cognito", linked_at=NOW)
+        ]
         return member
 
 
@@ -187,6 +202,7 @@ class FakeAdminTx(FakeTx):
                 kind=member.kind,
                 status=member.status,
                 expires_at=member.expires_at,
+                tenant_admin=member.tenant_admin,
             )
             for member in self.state.members.values()
         ]
@@ -224,7 +240,12 @@ class FakeAdminTx(FakeTx):
         for member in self.state.members.values():
             if member.principal_id == principal_id:
                 return MembershipView(
-                    member.membership_id, member.principal_id, member.kind, member.status, member.expires_at
+                    member.membership_id,
+                    member.principal_id,
+                    member.kind,
+                    member.status,
+                    member.expires_at,
+                    tenant_admin=member.tenant_admin,
                 )
         return None
 
@@ -252,6 +273,24 @@ class FakeAdminTx(FakeTx):
 
     def set_membership_status(self, membership_id: UUID, status: str) -> None:
         self.state.members[membership_id].status = status
+
+    def set_membership_tenant_admin(self, membership_id: UUID, *, tenant_admin: bool) -> None:
+        self.state.members[membership_id].tenant_admin = tenant_admin
+
+    def outbox_sync_metrics(self, app_id: UUID, *, now: datetime) -> tuple[int, int | None, str | None]:
+        matching = [
+            row
+            for row in self.world.outbox
+            if row.tenant_id == self.tenant_id and row.app_id == app_id and row.status in ("pending", "dead")
+        ]
+        pending_created = [row.created_at for row in matching if row.status == "pending"]
+        errored = [(row.created_at, row.last_error) for row in matching if row.last_error]
+        pending_count = len(pending_created)
+        oldest_age = max(0, int((now - min(pending_created)).total_seconds())) if pending_created else None
+        last_error_class = (
+            _sanitize_outbox_error_class(max(errored, key=lambda item: item[0])[1]) if errored else None
+        )
+        return pending_count, oldest_age, last_error_class
 
     def record_audit(self, entry: AuditEntry) -> None:
         super().record_audit(entry)
@@ -364,12 +403,62 @@ class FakeAdminStore:
     def set_principal_status(self, principal_id: UUID, status: str) -> None:
         old = self.world.principals[principal_id]
         self.world.principals[principal_id] = PrincipalRecord(
-            principal_id, old.email, old.display_name, status
+            principal_id,
+            old.email,
+            old.display_name,
+            status,
+            platform_operator=old.platform_operator,
         )
         for state in self.world.tenants.values():
             for member in state.members.values():
                 if member.principal_id == principal_id:
                     member.principal_active = status == "active"
+
+    def list_platform_operators(self) -> tuple[PrincipalRecord, ...]:
+        ops = [p for p in self.world.principals.values() if p.platform_operator]
+        return tuple(sorted(ops, key=lambda item: item.email))
+
+    def count_active_platform_operators(self, *, excluding: UUID | None = None) -> int:
+        return sum(
+            1
+            for p in self.world.principals.values()
+            if p.platform_operator and p.status == "active" and p.principal_id != excluding
+        )
+
+    def set_platform_operator(
+        self,
+        principal_id: UUID,
+        *,
+        platform_operator: bool,
+        audit: AuditEntry,
+        require_remaining_active: bool = True,
+    ) -> tuple[PrincipalRecord, bool]:
+        from papita_unified_auth.domain.apps import SYSTEM_AUDIT_TENANT_ID  # noqa: PLC0415
+
+        current = self.world.principals.get(principal_id)
+        if current is None:
+            raise RegistryEntityNotFoundError("the principal does not exist")
+        if (
+            not platform_operator
+            and require_remaining_active
+            and current.platform_operator
+            and current.status == "active"
+            and self.count_active_platform_operators(excluding=principal_id) == 0
+        ):
+            raise LastOperatorProtectedError("cannot demote the last active platform operator")
+        changed = current.platform_operator != platform_operator
+        updated = PrincipalRecord(
+            current.principal_id,
+            current.email,
+            current.display_name,
+            current.status,
+            platform_operator=platform_operator,
+        )
+        self.world.principals[principal_id] = updated
+        if changed:
+            with self.transaction(SYSTEM_AUDIT_TENANT_ID) as tx:
+                tx.record_audit(audit)
+        return updated, changed
 
 
 class FakeDirectory:
@@ -379,6 +468,8 @@ class FakeDirectory:
         self.calls: list[tuple[str, str]] = []
         self.fail_with: Exception | None = None
         self.issued: dict[str, str] = {}
+        self.mfa_by_subject: dict[str, bool | None] = {}
+        self.default_mfa: bool | None = False
 
     def _maybe_fail(self) -> None:
         if self.fail_with is not None:
@@ -401,6 +492,11 @@ class FakeDirectory:
     def sign_out(self, *, subject: str) -> None:
         self.calls.append(("sign_out", subject))
         self._maybe_fail()
+
+    def mfa_enrolled(self, *, subject: str) -> bool | None:
+        self.calls.append(("mfa_enrolled", subject))
+        self._maybe_fail()
+        return self.mfa_by_subject.get(subject, self.default_mfa)
 
 
 def directory_down() -> DirectoryUnavailableError:

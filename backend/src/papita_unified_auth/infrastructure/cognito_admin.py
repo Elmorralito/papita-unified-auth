@@ -103,6 +103,24 @@ class CognitoIdentityDirectory(IdentityDirectoryPort):
             return
         self._call("AdminUserGlobalSignOut", self._client.admin_user_global_sign_out, Username=username)
 
+    def mfa_enrolled(self, *, subject: str) -> bool | None:
+        """Inspect Cognito second-factor enrollment without logging upstream subjects or user attributes."""
+        username = self._username(subject)
+        if username is None:
+            return None
+        try:
+            response = self._client.admin_get_user(UserPoolId=self._pool, Username=username)
+        except ClientError as exc:
+            if _error_code(exc) == _USER_NOT_FOUND:
+                return None
+            raise self._failure("AdminGetUser", exc) from exc
+        except BotoCoreError as exc:
+            raise self._failure("AdminGetUser", exc) from exc
+        settings = response.get("UserMFASettingList") or []
+        options = response.get("MFAOptions") or []
+        preferred = response.get("PreferredMfaSetting")
+        return bool(settings or options or preferred)
+
     def _existing_attributes(self, email: str) -> list[dict[str, str]]:
         try:
             response = self._client.admin_get_user(UserPoolId=self._pool, Username=email)

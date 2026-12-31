@@ -21,7 +21,11 @@ from papita_unified_auth.application.app_admin import (
 )
 from papita_unified_auth.application.app_admin_ports import AppRecord, ManifestHistoryItem
 from papita_unified_auth.presentation.admin_router import AdminDep
-from papita_unified_auth.presentation.registry_router import ActorDep, AppSlug
+from papita_unified_auth.presentation.registry_router import (
+    ActorDep,
+    AppSlug,
+    PlatformOperatorDep,
+)
 
 _NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
@@ -223,7 +227,7 @@ def _diff_response(diff: ManifestDiff) -> ManifestDiffResponse:
 
 
 @apps_router.get("/apps", response_model=AppList)
-def list_apps(_actor: ActorDep, admin: AdminDep, response: Response) -> AppList:
+def list_apps(_actor: PlatformOperatorDep, admin: AdminDep, response: Response) -> AppList:
     """Every registered application, disabled ones included."""
     response.headers.update(_NO_STORE)
     return AppList(items=[_app_response(record) for record in admin.read_apps.all()])
@@ -232,7 +236,7 @@ def list_apps(_actor: ActorDep, admin: AdminDep, response: Response) -> AppList:
 @apps_router.post("/apps", response_model=AppCredentialResponse, status_code=201)
 def register_app(
     body: AppCreateRequest,
-    actor: ActorDep,
+    actor: PlatformOperatorDep,
     admin: AdminDep,
     response: Response,
     _idempotency_key: IdempotencyKey,
@@ -253,7 +257,9 @@ def register_app(
 
 
 @apps_router.get("/apps/{app_slug}", response_model=AppResponse)
-def get_app(app_slug: AppSlug, _actor: ActorDep, admin: AdminDep, response: Response) -> AppResponse:
+def get_app(
+    app_slug: AppSlug, _actor: PlatformOperatorDep, admin: AdminDep, response: Response
+) -> AppResponse:
     """One application."""
     response.headers.update(_NO_STORE)
     return _app_response(admin.read_apps.one(app_slug))
@@ -263,7 +269,7 @@ def get_app(app_slug: AppSlug, _actor: ActorDep, admin: AdminDep, response: Resp
 def update_app(
     app_slug: AppSlug,
     body: AppUpdateRequest,
-    actor: ActorDep,
+    actor: PlatformOperatorDep,
     admin: AdminDep,
     response: Response,
     _idempotency_key: IdempotencyKey,
@@ -278,7 +284,7 @@ def update_app(
 def set_app_status(
     app_slug: AppSlug,
     body: AppStatusRequest,
-    actor: ActorDep,
+    actor: PlatformOperatorDep,
     admin: AdminDep,
     response: Response,
     _idempotency_key: IdempotencyKey,
@@ -291,7 +297,7 @@ def set_app_status(
 @apps_router.post("/apps/{app_slug}/credential/rotate", response_model=AppCredentialResponse)
 def rotate_credential(
     app_slug: AppSlug,
-    actor: ActorDep,
+    actor: PlatformOperatorDep,
     admin: AdminDep,
     response: Response,
     _idempotency_key: IdempotencyKey,

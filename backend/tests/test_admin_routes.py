@@ -14,7 +14,11 @@ from papita.web.dependencies import access_zone
 
 from admin_fakes import AdminRig, directory_down, make_admin_rig
 from app_admin_fakes import AppAdminRig, make_app_admin_rig
-from papita_unified_auth.application.access_views import ReadAccessState, ReadMembers
+from papita_unified_auth.application.access_views import (
+    ReadAccessState,
+    ReadMembers,
+    ReadPrincipalDetail,
+)
 from papita_unified_auth.application.admin import (
     InviteMember,
     QueryAuditEvents,
@@ -22,6 +26,7 @@ from papita_unified_auth.application.admin import (
     SetChannelPolicy,
     SetMembershipStatus,
     SetPrincipalStatus,
+    SetTenantAdmin,
     SignOutPrincipal,
 )
 from papita_unified_auth.application.app_admin import (
@@ -32,7 +37,11 @@ from papita_unified_auth.application.app_admin import (
     SetAppStatus,
     UpdateApp,
 )
-from papita_unified_auth.application.operator import ReadOperator
+from papita_unified_auth.application.operator import (
+    ListPlatformOperators,
+    ReadOperator,
+    SetPlatformOperator,
+)
 from papita_unified_auth.application.registry import (
     DeactivateCustomRole,
     DefineCustomRole,
@@ -59,13 +68,17 @@ from sso_fakes import AllowAllLimiter, Harness, make_harness, make_services
 
 
 class FakeAdmins:
-    """Operator directory double."""
+    """Operator and delegated tenant-admin directory double."""
 
     def __init__(self) -> None:
         self.operators: set[UUID] = set()
+        self.tenant_admins: dict[UUID, set[UUID]] = {}
 
     def is_platform_operator(self, principal_id: UUID) -> bool:
         return principal_id in self.operators
+
+    def administered_tenant_ids(self, principal_id: UUID) -> frozenset[UUID]:
+        return frozenset(self.tenant_admins.get(principal_id, set()))
 
 
 @dataclass
@@ -83,12 +96,25 @@ class Rig:
     def tenant_id(self) -> UUID:
         return self.admin.tenant_id
 
-    def headers(self, *, mfa: bool = True, operator: bool = True, key: bool = True) -> dict[str, str]:
-        principal_id = uuid4()
+    def headers(
+        self,
+        *,
+        mfa: bool = True,
+        operator: bool = True,
+        tenant_admin_for: frozenset[UUID] = frozenset(),
+        principal_id: UUID | None = None,
+        key: bool = True,
+    ) -> dict[str, str]:
+        actor_id = principal_id or uuid4()
         if operator:
-            self.admins.operators.add(principal_id)
+            self.admins.operators.add(actor_id)
+        if tenant_admin_for:
+            self.admins.tenant_admins.setdefault(actor_id, set()).update(tenant_admin_for)
         session_id = self.sso.sessions.create(
-            principal_id=principal_id, tenant_id=self.tenant_id, mfa_verified=mfa
+            principal_id=actor_id,
+            tenant_id=self.tenant_id,
+            mfa_verified=mfa,
+            admin_session=True,
         )
         headers = {"Cookie": f"{SESSION_COOKIE}={session_id}"}
         if key:
@@ -132,6 +158,7 @@ def _build(settings: AppSettings, zone: str = "vpn", *, with_directory: bool = T
         audit=QueryAuditEvents(context),
         invite=InviteMember(context),
         membership_status=SetMembershipStatus(context),
+        tenant_admin=SetTenantAdmin(context),
         principal_status=SetPrincipalStatus(context),
         sign_out=SignOutPrincipal(context),
         read_tenants=ReadTenants(context),
@@ -140,6 +167,9 @@ def _build(settings: AppSettings, zone: str = "vpn", *, with_directory: bool = T
         read_subscriptions=ReadSubscriptions(context),
         set_subscription=SetSubscription(context),
         read_operator=ReadOperator(context),
+        list_operators=ListPlatformOperators(context),
+        set_operator=SetPlatformOperator(context),
+        read_principal=ReadPrincipalDetail(context),
         read_members=ReadMembers(context),
         read_access=ReadAccessState(context),
         read_apps=ReadApps(apps.context),
@@ -148,6 +178,11 @@ def _build(settings: AppSettings, zone: str = "vpn", *, with_directory: bool = T
         set_app_status=SetAppStatus(apps.context),
         rotate_credential=RotateCredential(apps.context),
         read_manifests=ReadManifests(apps.context),
+        sessions=sso.sessions,
+        operator_login_limiter=AllowAllLimiter(),  # type: ignore[arg-type]
+        break_glass_limiter=AllowAllLimiter(),  # type: ignore[arg-type]
+        redeem_break_glass=sso.redeem_break_glass,
+        admin_session_cookie_max_age=900,
     )
     app.dependency_overrides[access_zone] = lambda: zone
     return Rig(app, TestClient(app), sso, admin, admins, apps)

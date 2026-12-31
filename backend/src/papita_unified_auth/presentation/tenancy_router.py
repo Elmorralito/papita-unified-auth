@@ -13,7 +13,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from papita_unified_auth.application.admin_ports import SubscriptionRecord, TenantRecord
 from papita_unified_auth.presentation.admin_router import AdminDep
-from papita_unified_auth.presentation.registry_router import ActorDep, AppSlug, RegistryDep, target_app
+from papita_unified_auth.presentation.registry_router import (
+    ActorDep,
+    AppSlug,
+    PlatformOperatorDep,
+    RegistryDep,
+    TenantAdminDep,
+    target_app,
+)
 
 _NO_STORE = {"Cache-Control": "no-store"}
 
@@ -72,16 +79,16 @@ def _tenant_response(record: TenantRecord) -> TenantResponse:
 
 
 @tenancy_router.get("/tenants", response_model=TenantList)
-def list_tenants(_actor: ActorDep, admin: AdminDep, response: Response) -> TenantList:
-    """Every tenant."""
+def list_tenants(actor: ActorDep, admin: AdminDep, response: Response) -> TenantList:
+    """Every tenant (narrowed to administered tenants for a delegated ``tenant_admin``)."""
     response.headers.update(_NO_STORE)
-    return TenantList(items=[_tenant_response(record) for record in admin.read_tenants.all()])
+    return TenantList(items=[_tenant_response(record) for record in admin.read_tenants.all(actor=actor)])
 
 
 @tenancy_router.post("/tenants", response_model=TenantResponse, status_code=201)
 def create_tenant(
     body: TenantCreateRequest,
-    actor: ActorDep,
+    actor: PlatformOperatorDep,
     admin: AdminDep,
     _idempotency_key: IdempotencyKey,
 ) -> TenantResponse:
@@ -91,7 +98,9 @@ def create_tenant(
 
 
 @tenancy_router.get("/tenants/{tenant_id}", response_model=TenantResponse)
-def get_tenant(tenant_id: UUID, _actor: ActorDep, admin: AdminDep, response: Response) -> TenantResponse:
+def get_tenant(
+    tenant_id: UUID, _actor: TenantAdminDep, admin: AdminDep, response: Response
+) -> TenantResponse:
     """One tenant."""
     response.headers.update(_NO_STORE)
     return _tenant_response(admin.read_tenants.one(tenant_id))
@@ -101,7 +110,7 @@ def get_tenant(tenant_id: UUID, _actor: ActorDep, admin: AdminDep, response: Res
 def update_tenant(
     tenant_id: UUID,
     body: TenantUpdateRequest,
-    actor: ActorDep,
+    actor: PlatformOperatorDep,
     admin: AdminDep,
     _idempotency_key: IdempotencyKey,
 ) -> TenantResponse:
@@ -154,7 +163,7 @@ def _subscription_response(record: SubscriptionRecord) -> SubscriptionResponse:
 
 @tenancy_router.get("/tenants/{tenant_id}/subscriptions", response_model=SubscriptionList)
 def list_subscriptions(
-    tenant_id: UUID, _actor: ActorDep, admin: AdminDep, response: Response
+    tenant_id: UUID, _actor: TenantAdminDep, admin: AdminDep, response: Response
 ) -> SubscriptionList:
     """Every application the tenant is, or was, subscribed to."""
     response.headers.update(_NO_STORE)
@@ -168,7 +177,7 @@ def set_subscription(  # noqa: PLR0913, PLR0917 - path ids, body, actor and depe
     tenant_id: UUID,
     app_slug: AppSlug,
     body: SubscriptionRequest,
-    actor: ActorDep,
+    actor: TenantAdminDep,
     registry: RegistryDep,
     admin: AdminDep,
     _idempotency_key: IdempotencyKey,

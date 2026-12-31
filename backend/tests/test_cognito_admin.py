@@ -32,6 +32,9 @@ class FakeClient:
             {"Username": "pool-user-1", "Attributes": [{"Name": "sub", "Value": SUB}]}
         ]
         self.exists = False
+        self.mfa_settings: list[str] = []
+        self.mfa_options: list[dict[str, str]] = []
+        self.preferred_mfa: str | None = None
 
     def _do(self, name: str, kwargs: dict[str, Any]) -> None:
         self.calls.append((name, kwargs))
@@ -53,7 +56,12 @@ class FakeClient:
 
     def admin_get_user(self, **kwargs: Any) -> dict[str, Any]:
         self._do("admin_get_user", kwargs)
-        return {"UserAttributes": [{"Name": "sub", "Value": SUB}]}
+        return {
+            "UserAttributes": [{"Name": "sub", "Value": SUB}],
+            "UserMFASettingList": self.mfa_settings,
+            "MFAOptions": self.mfa_options,
+            "PreferredMfaSetting": self.preferred_mfa,
+        }
 
     def list_users(self, **kwargs: Any) -> dict[str, Any]:
         self._do("list_users", kwargs)
@@ -205,3 +213,27 @@ def test_the_real_client_is_built_without_credentials_or_network() -> None:
     built = build_cognito_directory(region=REGION, user_pool_id=POOL)
 
     assert isinstance(built, CognitoIdentityDirectory)
+
+
+def test_mfa_enrolled_reads_settings_or_options_and_handles_missing_users_or_outages(
+    directory: CognitoIdentityDirectory, client: FakeClient
+) -> None:
+    assert directory.mfa_enrolled(subject=SUB) is False
+
+    client.mfa_settings = ["SOFTWARE_TOKEN_MFA"]
+    assert directory.mfa_enrolled(subject=SUB) is True
+
+    client.mfa_settings = []
+    client.preferred_mfa = "SMS_MFA"
+    assert directory.mfa_enrolled(subject=SUB) is True
+
+    client.users = []
+    assert directory.mfa_enrolled(subject=SUB) is None
+
+    client.users = [{"Username": "pool-user-1"}]
+    client.errors["admin_get_user"] = _error("UserNotFoundException")
+    assert directory.mfa_enrolled(subject=SUB) is None
+
+    client.errors["admin_get_user"] = _error("TooManyRequestsException")
+    with pytest.raises(DirectoryUnavailableError):
+        directory.mfa_enrolled(subject=SUB)
