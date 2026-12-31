@@ -21,6 +21,8 @@ from redis.exceptions import RedisError
 
 from papita_unified_auth.application.ports import (
     AuthzCodeStorePort,
+    BreakGlassTicket,
+    BreakGlassTicketStorePort,
     BrokerSessionPort,
     BrokerSessionRecord,
     IssuedAuthzCode,
@@ -31,6 +33,9 @@ from papita_unified_auth.domain.zones import parse_zone
 
 LOGIN_TRANSACTION_TTL_SECONDS = 600
 AUTHZ_CODE_TTL_SECONDS = 60
+MIN_BREAK_GLASS_TTL_SECONDS = 60
+MAX_BREAK_GLASS_TTL_SECONDS = 900
+DEFAULT_BREAK_GLASS_TTL_SECONDS = 300
 _MIN_TOKEN_LENGTH = 16
 _MAX_TOKEN_LENGTH = 512
 
@@ -165,19 +170,84 @@ class RedisAuthzCodeStore(AuthzCodeStorePort):
             return None
 
 
+class RedisBreakGlassTicketStore(BreakGlassTicketStorePort):
+    """Single-use LAN break-glass recovery tickets stored as SHA-256 digests in Redis."""
+
+    def __init__(self, client: Any, keys: KeyBuilder) -> None:
+        self._client = client
+        self._keys = keys
+
+    def _key(self, ticket: str) -> str:
+        return self._keys.build("admin", "breakglass", digest_segment(ticket))
+
+    def issue(self, *, principal_id: UUID, ttl_seconds: int = DEFAULT_BREAK_GLASS_TTL_SECONDS) -> str:
+        """Persist a single-use break-glass ticket for ``principal_id`` and return the raw token."""
+        if not MIN_BREAK_GLASS_TTL_SECONDS <= ttl_seconds <= MAX_BREAK_GLASS_TTL_SECONDS:
+            raise ValueError(
+                f"break-glass TTL must be between {MIN_BREAK_GLASS_TTL_SECONDS} and "
+                f"{MAX_BREAK_GLASS_TTL_SECONDS} seconds"
+            )
+        ticket = secrets.token_urlsafe(32)
+        payload = _dumps({"principal_id": str(principal_id)})
+        try:
+            stored = self._client.set(self._key(ticket), payload, ex=ttl_seconds, nx=True)
+        except RedisError as exc:
+            raise ServiceUnavailableError() from exc
+        if not stored:
+            raise ServiceUnavailableError()
+        return ticket
+
+    def consume_once(self, ticket: str) -> BreakGlassTicket | None:
+        """Atomically read and delete ``ticket``; ``None`` when absent, expired or malformed."""
+        if not isinstance(ticket, str) or not _MIN_TOKEN_LENGTH <= len(ticket) <= _MAX_TOKEN_LENGTH:
+            return None
+        try:
+            raw = self._client.getdel(self._key(ticket))
+        except RedisError as exc:
+            raise ServiceUnavailableError() from exc
+        if raw is None:
+            return None
+        try:
+            data = json.loads(raw)
+            return BreakGlassTicket(principal_id=UUID(str(data["principal_id"])))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+
 class RedisBrokerSessionStore(BrokerSessionPort):
-    """Broker sessions on top of :class:`papita.redis.sessions.RedisSessionStore` (fails closed)."""
+    """Broker and admin console sessions on top of :class:`papita.redis.sessions.RedisSessionStore`."""
 
-    def __init__(self, store: RedisSessionStore) -> None:
+    def __init__(
+        self,
+        store: RedisSessionStore,
+        *,
+        admin_store: RedisSessionStore | None = None,
+    ) -> None:
         self._store = store
+        self._admin_store = admin_store
 
-    def create(self, *, principal_id: UUID, tenant_id: UUID, mfa_verified: bool) -> str:
-        """Start a session for the principal in the tenant and return its id."""
-        return self._store.create(str(principal_id), str(tenant_id), {"mfa": bool(mfa_verified)})
+    def create(
+        self,
+        *,
+        principal_id: UUID,
+        tenant_id: UUID,
+        mfa_verified: bool,
+        admin_session: bool = False,
+    ) -> str:
+        """Start an application or admin session with its configured idle and absolute lifetimes."""
+        target = self._admin_store if (admin_session and self._admin_store is not None) else self._store
+        metadata: dict[str, Any] = {"mfa": bool(mfa_verified)}
+        if admin_session:
+            metadata["admin"] = True
+        return target.create(str(principal_id), str(tenant_id), metadata)
 
     def get_active(self, session_id: str) -> BrokerSessionRecord | None:
-        """Validate the session and slide its idle deadline; ``None`` when it is not live."""
-        record = self._store.touch(session_id)
+        """Validate the session across the admin and SSO stores and slide its idle deadline."""
+        record = None
+        if self._admin_store is not None:
+            record = self._admin_store.touch(session_id)
+        if record is None:
+            record = self._store.touch(session_id)
         if record is None:
             return None
         try:
@@ -190,12 +260,18 @@ class RedisBrokerSessionStore(BrokerSessionPort):
             principal_id=principal_id,
             tenant_id=tenant_id,
             mfa_verified=bool(record.metadata.get("mfa", False)),
+            admin_session=bool(record.metadata.get("admin", False)),
         )
 
     def revoke(self, session_id: str) -> bool:
-        """End the session; ``True`` when it existed."""
-        return self._store.revoke(session_id)
+        """End the session in whichever store holds it; ``True`` when it existed."""
+        removed_admin = self._admin_store.revoke(session_id) if self._admin_store is not None else False
+        removed_sso = self._store.revoke(session_id)
+        return removed_admin or removed_sso
 
     def revoke_all(self, principal_id: UUID) -> int:
-        """End every session of the principal; raises when Redis is unavailable so callers retry."""
-        return self._store.revoke_all(str(principal_id))
+        """End every SSO and admin session of the principal; raises when Redis is unavailable."""
+        total = self._store.revoke_all(str(principal_id))
+        if self._admin_store is not None:
+            total += self._admin_store.revoke_all(str(principal_id))
+        return total

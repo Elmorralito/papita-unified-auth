@@ -56,6 +56,14 @@ class RoleSource(StrEnum):
     TENANT_CUSTOM = "tenant_custom"
 
 
+class MfaEnrollmentStatus(StrEnum):
+    """Tri-state second-factor enrollment visibility from the upstream directory."""
+
+    ENROLLED = "enrolled"
+    NOT_ENROLLED = "not_enrolled"
+    UNKNOWN = "unknown"
+
+
 @dataclass(frozen=True, slots=True)
 class ScopeNode:
     """Synced application resource scope node within a tenant."""

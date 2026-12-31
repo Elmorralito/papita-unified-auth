@@ -50,7 +50,7 @@ Not in v1 scope (explicit non-goals):
 - **`Principal`:** canonical human identity across all Papita applications (`principal.id` UUID). Never equated to a raw email address; email changes do not alter `principal.id`.
 - **`ExternalIdentity`:** verified `(issuer, subject)` binding from AWS Cognito to one `Principal`.
 - **`NetworkZone`:** closed enum `{"public", "vpn", "lan"}` stamped exclusively by trusted Envoy/Ingress listeners in `X-Papita-Zone` and validated via `papita.web.AccessZone`.
-- **`ChannelTicket` (`__Host-papita_ch`):** `15-minute` `ES256` JWT (`pur="channel"`, `aud="papita.channel"`) bound to one `app` slug and one `zone`, stored in a host-only cookie on the target app's origin and verified in RAM by Envoy Gateway.
+- **`ChannelTicket` (`__Host-papita_ch`):** `15-minute` `ES256` JWT (`pur="channel"`, `aud="papita-channel"`) bound to one `app` slug and one `zone`, stored in a host-only cookie on the target app's origin and verified in RAM by Envoy Gateway.
 - **`BrokerSession` (`__Host-pua_sso`):** fail-closed server-side SSO session stored in `RedisSessionStore` and scoped solely to `auth.<LAB_DOMAIN>`.
 - **`AppAccessManifest`:** declarative JSON contract published by an application defining its modules, submodules, `<resource>:<action>` permissions, scope hierarchy, built-in roles, and custom-role rules.
 - **`ScopeInstance`:** opaque reference `(tenant_id, app_id, scope_type, external_scope_id, parent_scope_instance_id, display_name)` synced from an application so admins can grant scoped access without `papita-unified-auth` querying the app's database.

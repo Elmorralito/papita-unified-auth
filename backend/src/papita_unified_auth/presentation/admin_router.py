@@ -15,14 +15,20 @@ from papita.core.pagination import PageRequest
 from papita.web import IdempotencyKey, require_zones
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from papita_unified_auth.application.admin_ports import AuditFilter, AuditRecord, ChannelPolicyView
+from papita_unified_auth.application.admin_ports import (
+    AuditFilter,
+    AuditRecord,
+    ChannelPolicyView,
+    LinkedIdentityView,
+)
 from papita_unified_auth.domain.apps import SYSTEM_AUDIT_TENANT_ID
-from papita_unified_auth.domain.entities import MembershipKind
+from papita_unified_auth.domain.entities import MembershipKind, MfaEnrollmentStatus
 from papita_unified_auth.infrastructure.wiring import AdminServices
 from papita_unified_auth.presentation.registry_router import (
-    ActorDep,
     AppSlug,
+    PlatformOperatorDep,
     RegistryDep,
+    TenantAdminDep,
     target_app,
 )
 
@@ -98,7 +104,7 @@ def set_channel_policy(  # noqa: PLR0913, PLR0917 - path ids, body, actor and de
     app_slug: AppSlug,
     membership_id: MembershipId,
     body: ChannelPolicyRequest,
-    actor: ActorDep,
+    actor: TenantAdminDep,
     registry: RegistryDep,
     admin: AdminDep,
     _idempotency_key: IdempotencyKey,
@@ -124,7 +130,7 @@ def get_channel_policy(  # noqa: PLR0913, PLR0917 - path ids and dependencies of
     tenant_id: UUID,
     app_slug: AppSlug,
     membership_id: MembershipId,
-    _actor: ActorDep,
+    _actor: TenantAdminDep,
     registry: RegistryDep,
     admin: AdminDep,
     response: Response,
@@ -144,7 +150,7 @@ def get_channel_policy(  # noqa: PLR0913, PLR0917 - path ids and dependencies of
 def list_channel_policies(
     tenant_id: UUID,
     app_slug: AppSlug,
-    _actor: ActorDep,
+    _actor: TenantAdminDep,
     registry: RegistryDep,
     admin: AdminDep,
     response: Response,
@@ -158,6 +164,18 @@ def list_channel_policies(
 # --- directory and access state -----------------------------------------------------------------
 
 
+class LinkedIdentityResponse(BaseModel):
+    """Linked upstream identity metadata without exposing raw upstream ``subject`` identifiers."""
+
+    provider: str
+    issuer: str
+    linked_at: AwareDatetime | None
+
+
+def _identity_response(link: LinkedIdentityView) -> LinkedIdentityResponse:
+    return LinkedIdentityResponse(provider=link.provider, issuer=link.issuer, linked_at=link.linked_at)
+
+
 class MemberResponse(BaseModel):
     """One member of a tenant: the person and their membership."""
 
@@ -169,6 +187,9 @@ class MemberResponse(BaseModel):
     kind: str
     status: str
     expires_at: AwareDatetime | None
+    tenant_admin: bool
+    mfa_status: MfaEnrollmentStatus
+    linked_identities: list[LinkedIdentityResponse]
 
 
 class MemberList(BaseModel):
@@ -211,8 +232,18 @@ class ScopeNodeList(BaseModel):
     items: list[ScopeNodeResponse]
 
 
+class SyncStatusResponse(BaseModel):
+    """Outbox grant-sync delivery health for one tenant and application (no URLs, secrets or payloads)."""
+
+    app_slug: str
+    last_sync_revision: int
+    pending_outbox_count: int
+    oldest_pending_age_seconds: int | None
+    last_delivery_error_class: str | None
+
+
 @governance_router.get("/tenants/{tenant_id}/members", response_model=MemberList)
-def list_members(tenant_id: UUID, _actor: ActorDep, admin: AdminDep, response: Response) -> MemberList:
+def list_members(tenant_id: UUID, _actor: TenantAdminDep, admin: AdminDep, response: Response) -> MemberList:
     """The tenant's member directory, ordered by email."""
     response.headers.update(_NO_STORE)
     return MemberList(
@@ -226,6 +257,9 @@ def list_members(tenant_id: UUID, _actor: ActorDep, admin: AdminDep, response: R
                 kind=member.kind.value,
                 status=member.status,
                 expires_at=member.expires_at,
+                tenant_admin=member.tenant_admin,
+                mfa_status=member.mfa_status,
+                linked_identities=[_identity_response(link) for link in member.linked_identities],
             )
             for member in admin.read_members.execute(tenant_id)
         ]
@@ -236,7 +270,7 @@ def list_members(tenant_id: UUID, _actor: ActorDep, admin: AdminDep, response: R
 def list_grants(
     tenant_id: UUID,
     app_slug: AppSlug,
-    _actor: ActorDep,
+    _actor: TenantAdminDep,
     registry: RegistryDep,
     admin: AdminDep,
     response: Response,
@@ -263,7 +297,7 @@ def list_grants(
 def list_scopes(
     tenant_id: UUID,
     app_slug: AppSlug,
-    _actor: ActorDep,
+    _actor: TenantAdminDep,
     registry: RegistryDep,
     admin: AdminDep,
     response: Response,
@@ -283,6 +317,30 @@ def list_scopes(
             )
             for scope in scopes
         ]
+    )
+
+
+@governance_router.get(
+    "/tenants/{tenant_id}/apps/{app_slug}/sync-status",
+    response_model=SyncStatusResponse,
+)
+def get_sync_status(
+    tenant_id: UUID,
+    app_slug: AppSlug,
+    _actor: TenantAdminDep,
+    registry: RegistryDep,
+    admin: AdminDep,
+    response: Response,
+) -> SyncStatusResponse:
+    """Grant-sync revision and pending outbox metrics for the tenant and application."""
+    response.headers.update(_NO_STORE)
+    status = admin.read_access.sync_status(app=target_app(registry, app_slug), tenant_id=tenant_id)
+    return SyncStatusResponse(
+        app_slug=status.app_slug,
+        last_sync_revision=status.last_sync_revision,
+        pending_outbox_count=status.pending_outbox_count,
+        oldest_pending_age_seconds=status.oldest_pending_age_seconds,
+        last_delivery_error_class=status.last_delivery_error_class,
     )
 
 
@@ -361,7 +419,7 @@ def _audit_page(  # noqa: PLR0913 - the filters are the operation's query surfac
 @governance_router.get("/tenants/{tenant_id}/audit-events", response_model=AuditPage)
 def list_audit_events(  # noqa: PLR0913, PLR0917 - filters are the operation's query surface
     tenant_id: UUID,
-    _actor: ActorDep,
+    _actor: TenantAdminDep,
     admin: AdminDep,
     response: Response,
     action: Annotated[str | None, Query(pattern=_ACTION_PATTERN)] = None,
@@ -395,7 +453,7 @@ def list_audit_events(  # noqa: PLR0913, PLR0917 - filters are the operation's q
 
 @governance_router.get("/platform/audit-events", response_model=AuditPage)
 def list_platform_audit_events(  # noqa: PLR0913, PLR0917 - filters are the operation's query surface
-    _actor: ActorDep,
+    _actor: PlatformOperatorDep,
     admin: AdminDep,
     response: Response,
     action: Annotated[str | None, Query(pattern=_ACTION_PATTERN)] = None,
@@ -455,7 +513,7 @@ class InvitationResponse(BaseModel):
 def invite_member(
     tenant_id: UUID,
     body: InvitationRequest,
-    actor: ActorDep,
+    actor: TenantAdminDep,
     admin: AdminDep,
     response: Response,
     _idempotency_key: IdempotencyKey,
@@ -503,7 +561,7 @@ def set_membership_status(
     tenant_id: UUID,
     membership_id: MembershipId,
     body: MembershipStatusRequest,
-    actor: ActorDep,
+    actor: TenantAdminDep,
     admin: AdminDep,
     _idempotency_key: IdempotencyKey,
 ) -> MembershipStatusResponse:
@@ -516,6 +574,167 @@ def set_membership_status(
         status=outcome.status,
         changed=outcome.changed,
         apps_notified=outcome.apps_notified,
+    )
+
+
+class TenantAdminRequest(BaseModel):
+    """Grant or revoke delegated ``tenant_admin`` authority on a tenant membership."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_admin: bool
+
+
+class TenantAdminResponse(BaseModel):
+    """Outcome of a delegated ``tenant_admin`` change."""
+
+    membership_id: UUID
+    tenant_admin: bool
+    changed: bool
+    sessions_revoked: int
+
+
+@governance_router.put(
+    "/tenants/{tenant_id}/memberships/{membership_id}/tenant-admin",
+    response_model=TenantAdminResponse,
+)
+def set_membership_tenant_admin(
+    tenant_id: UUID,
+    membership_id: MembershipId,
+    body: TenantAdminRequest,
+    actor: TenantAdminDep,
+    admin: AdminDep,
+    _idempotency_key: IdempotencyKey,
+) -> TenantAdminResponse:
+    """Promote or demote a member's delegated ``tenant_admin`` role within ``tenant_id``."""
+    outcome = admin.tenant_admin.execute(
+        tenant_id=tenant_id,
+        membership_id=membership_id,
+        tenant_admin=body.tenant_admin,
+        actor=actor,
+    )
+    return TenantAdminResponse(
+        membership_id=outcome.membership_id,
+        tenant_admin=outcome.tenant_admin,
+        changed=outcome.changed,
+        sessions_revoked=outcome.sessions_revoked,
+    )
+
+
+class PrincipalDetailResponse(BaseModel):
+    """Platform principal details with live MFA status and linked identity metadata."""
+
+    principal_id: UUID
+    email: str
+    display_name: str
+    status: str
+    platform_operator: bool
+    mfa_status: MfaEnrollmentStatus
+    linked_identities: list[LinkedIdentityResponse]
+
+
+@governance_router.get("/principals/{principal_id}", response_model=PrincipalDetailResponse)
+def get_principal(
+    principal_id: UUID,
+    _actor: PlatformOperatorDep,
+    admin: AdminDep,
+    response: Response,
+) -> PrincipalDetailResponse:
+    """Read one principal's status, MFA enrollment and linked upstream identities."""
+    response.headers.update(_NO_STORE)
+    detail = admin.read_principal.execute(principal_id)
+    return PrincipalDetailResponse(
+        principal_id=detail.principal_id,
+        email=detail.email,
+        display_name=detail.display_name,
+        status=detail.status,
+        platform_operator=detail.platform_operator,
+        mfa_status=detail.mfa_status,
+        linked_identities=[_identity_response(link) for link in detail.linked_identities],
+    )
+
+
+class PlatformOperatorSummary(BaseModel):
+    """Summary of a platform operator account."""
+
+    principal_id: UUID
+    email: str
+    display_name: str
+    status: str
+
+
+class PlatformOperatorList(BaseModel):
+    """Every principal holding ``platform_operator`` privileges."""
+
+    items: list[PlatformOperatorSummary]
+
+
+class PlatformOperatorUpdateRequest(BaseModel):
+    """Promote or demote a principal's ``platform_operator`` flag."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    platform_operator: bool
+
+
+class PlatformOperatorUpdateResponse(BaseModel):
+    """Outcome of promoting or demoting a platform operator."""
+
+    principal_id: UUID
+    email: str
+    display_name: str
+    status: str
+    platform_operator: bool
+    changed: bool
+    sessions_revoked: int
+
+
+@governance_router.get("/operators", response_model=PlatformOperatorList)
+def list_platform_operators(
+    _actor: PlatformOperatorDep,
+    admin: AdminDep,
+    response: Response,
+) -> PlatformOperatorList:
+    """List every principal flagged ``platform_operator``."""
+    response.headers.update(_NO_STORE)
+    return PlatformOperatorList(
+        items=[
+            PlatformOperatorSummary(
+                principal_id=record.principal_id,
+                email=record.email,
+                display_name=record.display_name,
+                status=record.status,
+            )
+            for record in admin.list_operators.execute()
+        ]
+    )
+
+
+@governance_router.put(
+    "/principals/{principal_id}/platform-operator",
+    response_model=PlatformOperatorUpdateResponse,
+)
+def set_platform_operator(
+    principal_id: UUID,
+    body: PlatformOperatorUpdateRequest,
+    actor: PlatformOperatorDep,
+    admin: AdminDep,
+    _idempotency_key: IdempotencyKey,
+) -> PlatformOperatorUpdateResponse:
+    """Promote or demote a platform operator; refuses to remove the last active operator."""
+    outcome = admin.set_operator.execute(
+        principal_id=principal_id,
+        platform_operator=body.platform_operator,
+        actor=actor,
+    )
+    return PlatformOperatorUpdateResponse(
+        principal_id=outcome.principal.principal_id,
+        email=outcome.principal.email,
+        display_name=outcome.principal.display_name,
+        status=outcome.principal.status,
+        platform_operator=outcome.principal.platform_operator,
+        changed=outcome.changed,
+        sessions_revoked=outcome.sessions_revoked,
     )
 
 
@@ -540,7 +759,7 @@ class PrincipalStatusResponse(BaseModel):
 def set_principal_status(
     principal_id: UUID,
     body: PrincipalStatusRequest,
-    actor: ActorDep,
+    actor: PlatformOperatorDep,
     admin: AdminDep,
     _idempotency_key: IdempotencyKey,
 ) -> PrincipalStatusResponse:
@@ -563,7 +782,7 @@ class SignOutResponse(BaseModel):
 @governance_router.post("/principals/{principal_id}/sign-out", response_model=SignOutResponse)
 def sign_out_principal(
     principal_id: UUID,
-    actor: ActorDep,
+    actor: PlatformOperatorDep,
     admin: AdminDep,
     _idempotency_key: IdempotencyKey,
 ) -> SignOutResponse:

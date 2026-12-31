@@ -91,12 +91,12 @@ def test_admin_scenario_on_a_migrated_database(postgres_url: str) -> None:
                 row.tenant_id == ids.other_tenant_id for row in s.scalars(select(models.AuditEventModel))
             )
 
-        # a tenant session cannot activate another tenant's invitation (row-level security)
+        # a tenant session cannot activate or promote another tenant's membership (row-level security)
         with sessions.tenant_session(ids.other_tenant_id) as s, s.begin():
             hit = s.execute(
                 update(models.TenantMembershipModel)
                 .where(models.TenantMembershipModel.tenant_id == ids.tenant_id)
-                .values(status="revoked")
+                .values(status="revoked", tenant_admin=True)
             )
             assert hit.rowcount == 0  # type: ignore[attr-defined]
     finally:

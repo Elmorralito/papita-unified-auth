@@ -43,8 +43,10 @@ from papita_unified_auth.domain.admin import (
 )
 from papita_unified_auth.domain.entities import MembershipKind, MembershipStatus, PrincipalStatus
 from papita_unified_auth.domain.errors import (
+    DelegatedAdminForbiddenError,
     DirectoryNotConfiguredError,
     InvalidInvitationError,
+    LastOperatorProtectedError,
     NotSubscribedError,
     PrincipalInactiveError,
     RegistryEntityNotFoundError,
@@ -345,6 +347,14 @@ class SetMembershipStatus:
             membership = tx.membership(membership_id)
             if membership is None:
                 raise RegistryEntityNotFoundError("the membership does not exist in this tenant")
+            if (
+                not actor.is_platform_operator
+                and membership.principal_id == actor.principal_id
+                and not membership_gives_access(status)
+            ):
+                raise DelegatedAdminForbiddenError(
+                    "a tenant administrator cannot suspend or revoke their own membership"
+                )
             changed = check_membership_transition(membership.status, status)
             if changed:
                 tx.set_membership_status(membership_id, status)
@@ -362,6 +372,84 @@ class SetMembershipStatus:
         if not membership_gives_access(status):
             self.context.sessions.revoke_all(membership.principal_id)
         return MembershipStatusOutcome(membership_id, status, changed, notified)
+
+
+@dataclass(frozen=True, slots=True)
+class TenantAdminOutcome:
+    """Result of changing a member's delegated ``tenant_admin`` flag."""
+
+    membership_id: UUID
+    tenant_admin: bool
+    changed: bool
+    sessions_revoked: int
+
+
+@dataclass(frozen=True, slots=True)
+class SetTenantAdmin:
+    """Grant or revoke delegated ``tenant_admin`` privileges on a tenant membership."""
+
+    context: AdminContext
+
+    def execute(
+        self,
+        *,
+        tenant_id: UUID,
+        membership_id: UUID,
+        tenant_admin: bool,
+        actor: Actor,
+    ) -> TenantAdminOutcome:
+        """Update ``tenant_admin`` inside ``tenant_id`` and revoke sessions when demoting.
+
+        Raises:
+            RegistryEntityNotFoundError: when the tenant or membership does not exist.
+            PrincipalInactiveError: when promoting a non-active membership or non-active principal.
+            DelegatedAdminForbiddenError: when a non-operator ``tenant_admin`` attempts self-demotion.
+        """
+        if self.context.store.get_tenant(tenant_id) is None:
+            raise RegistryEntityNotFoundError("the tenant does not exist")
+        with self.context.store.transaction(tenant_id) as tx:
+            membership = tx.membership(membership_id)
+            if membership is None:
+                raise RegistryEntityNotFoundError("the membership does not exist in this tenant")
+            if (
+                not tenant_admin
+                and not actor.is_platform_operator
+                and membership.principal_id == actor.principal_id
+            ):
+                raise DelegatedAdminForbiddenError(
+                    "a tenant administrator cannot remove their own tenant-admin role"
+                )
+            if tenant_admin:
+                if not membership_gives_access(membership.status):
+                    raise PrincipalInactiveError(
+                        "only an active tenant membership can hold tenant-admin authority"
+                    )
+                if membership.expires_at is not None and membership.expires_at <= self.context.clock.now():
+                    raise PrincipalInactiveError("an expired membership cannot hold tenant-admin authority")
+                principal = self.context.store.get_principal(membership.principal_id)
+                if principal is None or principal.status != PrincipalStatus.ACTIVE.value:
+                    raise PrincipalInactiveError("only an active principal can hold tenant-admin authority")
+            changed = membership.tenant_admin != tenant_admin
+            if changed:
+                tx.set_membership_tenant_admin(membership_id, tenant_admin=tenant_admin)
+                _audit(
+                    tx,
+                    actor,
+                    action="tenant_admin.granted" if tenant_admin else "tenant_admin.revoked",
+                    target_type="tenant_membership",
+                    target_id=str(membership_id),
+                    previous=membership.tenant_admin,
+                    tenant_admin=tenant_admin,
+                )
+        revoked = 0
+        if not tenant_admin:
+            revoked = self.context.sessions.revoke_all(membership.principal_id)
+        return TenantAdminOutcome(
+            membership_id=membership_id,
+            tenant_admin=tenant_admin,
+            changed=changed,
+            sessions_revoked=revoked,
+        )
 
 
 # --- principal lifecycle ----------------------------------------------------------------------
@@ -391,6 +479,13 @@ class SetPrincipalStatus:
         """
         principal = self._principal(principal_id)
         changed = check_principal_transition(principal.status, status)
+        if (
+            status != PrincipalStatus.ACTIVE.value
+            and principal.platform_operator
+            and principal.status == PrincipalStatus.ACTIVE.value
+            and self.context.store.count_active_platform_operators(excluding=principal_id) == 0
+        ):
+            raise LastOperatorProtectedError("cannot disable the last active platform operator")
         identities = self.context.store.identities(principal_id)
         if status == PrincipalStatus.ACTIVE.value:
             if identities:

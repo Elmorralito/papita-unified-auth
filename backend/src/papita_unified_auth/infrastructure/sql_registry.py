@@ -367,6 +367,7 @@ class SqlRegistryTx:
             kind=MembershipKind(row.membership_kind),
             status=row.status,
             expires_at=_aware(row.expires_at),
+            tenant_admin=bool(row.tenant_admin),
         )
 
     def custom_roles(self, app_id: UUID) -> tuple[CustomRoleView, ...]:
@@ -699,8 +700,42 @@ def _effective_items(
     return tuple(sorted(items, key=lambda item: (item.role_code, item.external_scope_id or "")))
 
 
+def query_administered_tenant_ids(sessions: TenantSessionFactory, principal_id: UUID) -> frozenset[UUID]:
+    """Return active tenants where ``principal_id`` holds an active, non-expired ``tenant_admin`` row."""
+    now = datetime.now(UTC)
+    with sessions.unscoped_session(reason="tenant admin active tenant enumeration") as session:
+        principal_status = session.scalar(
+            select(PrincipalModel.status).where(PrincipalModel.id == principal_id)
+        )
+        if principal_status != "active":
+            return frozenset()
+        tenant_ids = list(
+            session.scalars(
+                select(TenantModel.id).where(TenantModel.status == "active").order_by(TenantModel.id)
+            )
+        )
+    administered: set[UUID] = set()
+    for tenant_id in tenant_ids:
+        with sessions.tenant_session(tenant_id) as session:
+            row = session.execute(
+                select(TenantMembershipModel.expires_at).where(
+                    TenantMembershipModel.tenant_id == tenant_id,
+                    TenantMembershipModel.principal_id == principal_id,
+                    TenantMembershipModel.status == "active",
+                    TenantMembershipModel.tenant_admin.is_(True),
+                )
+            ).one_or_none()
+            if row is None:
+                continue
+            expires_at = _aware(row.expires_at)
+            if expires_at is not None and expires_at <= now:
+                continue
+            administered.add(tenant_id)
+    return frozenset(administered)
+
+
 class SqlAdminDirectory:
-    """Operator lookup over the global principal table (:class:`AdminDirectoryPort`)."""
+    """Operator and delegated tenant-admin lookup (:class:`AdminDirectoryPort`)."""
 
     def __init__(self, sessions: TenantSessionFactory) -> None:
         self._sessions = sessions
@@ -714,3 +749,7 @@ class SqlAdminDirectory:
                 )
             ).one_or_none()
         return row is not None and bool(row.platform_operator) and row.status == "active"
+
+    def administered_tenant_ids(self, principal_id: UUID) -> frozenset[UUID]:
+        """Active tenants where ``principal_id`` holds an active, non-expired ``tenant_admin`` row."""
+        return query_administered_tenant_ids(self._sessions, principal_id)

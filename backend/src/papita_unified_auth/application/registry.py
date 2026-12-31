@@ -76,6 +76,16 @@ class Actor:
 
     principal_id: UUID | None
     actor_type: str
+    administered_tenant_ids: frozenset[UUID] = frozenset()
+
+    @property
+    def is_platform_operator(self) -> bool:
+        """True when the actor holds global platform-operator authority."""
+        return self.actor_type == "platform_operator"
+
+    def can_administer_tenant(self, tenant_id: UUID) -> bool:
+        """True when the actor may govern resources inside ``tenant_id``."""
+        return self.is_platform_operator or tenant_id in self.administered_tenant_ids
 
 
 @dataclass(frozen=True, slots=True)

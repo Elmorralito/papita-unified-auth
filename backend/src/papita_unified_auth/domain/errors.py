@@ -133,3 +133,15 @@ class AlreadyExistsError(DomainError):
 
 class InvalidAppError(DomainError):
     """Raised when an application registration or update breaks a rule (zones, origins, callbacks)."""
+
+
+class LastOperatorProtectedError(DomainError):
+    """Raised when an action would demote or disable the last active platform operator."""
+
+
+class BreakGlassTicketInvalidError(DomainError):
+    """Raised when a LAN break-glass recovery ticket is unknown, expired, replayed or ineligible."""
+
+
+class DelegatedAdminForbiddenError(DomainError):
+    """Raised when a delegated tenant admin attempts a platform-only or cross-tenant action."""

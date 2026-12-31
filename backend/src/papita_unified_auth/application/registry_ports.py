@@ -74,6 +74,7 @@ class MembershipView:
     kind: MembershipKind
     status: str
     expires_at: datetime | None
+    tenant_admin: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,8 +290,12 @@ class RegistryStorePort(Protocol):
 
 
 class AdminDirectoryPort(Protocol):
-    """Who may govern access across the platform."""
+    """Who may govern access across the platform or inside delegated tenants."""
 
     def is_platform_operator(self, principal_id: UUID) -> bool:
         """True for an active principal flagged as platform operator."""
+        ...
+
+    def administered_tenant_ids(self, principal_id: UUID) -> frozenset[UUID]:
+        """Active tenants where ``principal_id`` holds an active, non-expired ``tenant_admin`` row."""
         ...

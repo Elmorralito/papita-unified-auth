@@ -20,7 +20,11 @@ from papita.core.errors import ForbiddenError, ServiceUnavailableError
 from papita.web import IdempotencyKey, client_ip, require_zones
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from papita_unified_auth.application.ports import RegisteredAppView
+from papita_unified_auth.application.ports import (
+    BrokerSessionPort,
+    BrokerSessionRecord,
+    RegisteredAppView,
+)
 from papita_unified_auth.application.registry import Actor, GrantOutcome, GrantsSnapshot
 from papita_unified_auth.domain.errors import (
     AppMismatchError,
@@ -28,9 +32,9 @@ from papita_unified_auth.domain.errors import (
     RegistryEntityNotFoundError,
     SsoSessionInvalidError,
 )
-from papita_unified_auth.infrastructure.wiring import RegistryServices
+from papita_unified_auth.infrastructure.wiring import AdminServices, RegistryServices, SsoServices
 from papita_unified_auth.presentation.machine_auth import authenticate_machine
-from papita_unified_auth.presentation.sso_router import SESSION_COOKIE, SsoDep
+from papita_unified_auth.presentation.sso_router import SESSION_COOKIE
 
 _SLUG_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
 _CODE_PATTERN = r"^[a-z][a-z0-9_.-]{0,63}$"
@@ -175,24 +179,63 @@ def _session_id(request: Request) -> str | None:
     return None if match is None else match.group(1)
 
 
+def _active_console_session(request: Request) -> BrokerSessionRecord | None:
+    """Resolve the active broker/admin session from ``app.state.sso`` or ``app.state.admin``."""
+    session_id = _session_id(request)
+    if not session_id:
+        return None
+    sso: SsoServices | None = getattr(request.app.state, "sso", None)
+    if sso is not None:
+        return sso.sessions.get_active(session_id)
+    admin: AdminServices | None = getattr(request.app.state, "admin", None)
+    sessions: BrokerSessionPort | None = getattr(admin, "sessions", None) if admin is not None else None
+    if sessions is not None:
+        return sessions.get_active(session_id)
+    raise ServiceUnavailableError("console session store is not available")
+
+
 def authenticate_admin(
     request: Request,
-    sso: SsoDep,
     registry: RegistryDep,
 ) -> Actor:
-    """A live, MFA-verified broker session of an active platform operator."""
-    session_id = _session_id(request)
-    record = None if not session_id else sso.sessions.get_active(session_id)
+    """A live, MFA-verified console session of an active platform operator or delegated tenant admin."""
+    record = _active_console_session(request)
     if record is None:
         raise SsoSessionInvalidError("no active session")
     if not record.mfa_verified:
         raise MfaRequiredForZoneError("administration requires a multi-factor session")
-    if not registry.admins.is_platform_operator(record.principal_id):
+    if registry.admins.is_platform_operator(record.principal_id):
+        return Actor(principal_id=record.principal_id, actor_type="platform_operator")
+    administered = registry.admins.administered_tenant_ids(record.principal_id)
+    if administered:
+        return Actor(
+            principal_id=record.principal_id,
+            actor_type="tenant_admin",
+            administered_tenant_ids=administered,
+        )
+    raise ForbiddenError("platform operator or tenant admin role required", code="ADMIN_FORBIDDEN")
+
+
+def authenticate_platform_operator(actor: Annotated[Actor, Depends(authenticate_admin)]) -> Actor:
+    """Restrict platform-wide routes strictly to active ``platform_operator`` sessions."""
+    if not actor.is_platform_operator:
         raise ForbiddenError("platform operator role required", code="ADMIN_FORBIDDEN")
-    return Actor(principal_id=record.principal_id, actor_type="platform_operator")
+    return actor
+
+
+def authenticate_tenant_admin(
+    tenant_id: UUID,
+    actor: Annotated[Actor, Depends(authenticate_admin)],
+) -> Actor:
+    """Restrict ``/tenants/{tenant_id}/...`` routes to an operator or that tenant's ``tenant_admin``."""
+    if not actor.can_administer_tenant(tenant_id):
+        raise ForbiddenError("not authorized to administer this tenant", code="ADMIN_FORBIDDEN")
+    return actor
 
 
 ActorDep = Annotated[Actor, Depends(authenticate_admin)]
+PlatformOperatorDep = Annotated[Actor, Depends(authenticate_platform_operator)]
+TenantAdminDep = Annotated[Actor, Depends(authenticate_tenant_admin)]
 
 
 def target_app(registry: RegistryServices, app_slug: str) -> RegisteredAppView:
@@ -236,7 +279,7 @@ def grant_role(
     tenant_id: UUID,
     app_slug: AppSlug,
     body: GrantRequest,
-    actor: ActorDep,
+    actor: TenantAdminDep,
     registry: RegistryDep,
     _idempotency_key: IdempotencyKey,
 ) -> GrantResponse:
@@ -261,7 +304,7 @@ def revoke_grant(
     tenant_id: UUID,
     app_slug: AppSlug,
     grant_id: UUID,
-    actor: ActorDep,
+    actor: TenantAdminDep,
     registry: RegistryDep,
     _idempotency_key: IdempotencyKey,
 ) -> GrantResponse:
@@ -304,7 +347,7 @@ def define_custom_role(  # noqa: PLR0913, PLR0917 - path ids, body, actor and de
     app_slug: AppSlug,
     role_code: RoleCode,
     body: CustomRoleRequest,
-    actor: ActorDep,
+    actor: TenantAdminDep,
     registry: RegistryDep,
     _idempotency_key: IdempotencyKey,
 ) -> CustomRoleResponse:
@@ -335,7 +378,7 @@ def deactivate_custom_role(
     tenant_id: UUID,
     app_slug: AppSlug,
     role_code: RoleCode,
-    actor: ActorDep,
+    actor: TenantAdminDep,
     registry: RegistryDep,
     _idempotency_key: IdempotencyKey,
 ) -> Response:
@@ -350,7 +393,7 @@ def deactivate_custom_role(
 def admin_grants_snapshot(
     tenant_id: UUID,
     app_slug: AppSlug,
-    _actor: ActorDep,
+    _actor: TenantAdminDep,
     registry: RegistryDep,
     response: Response,
 ) -> GrantsSnapshot:

@@ -97,6 +97,7 @@ erDiagram
         uuid principal_id FK
         varchar membership_kind
         varchar status
+        boolean tenant_admin
         uuid invited_by
         timestamptz expires_at
         timestamptz created_at

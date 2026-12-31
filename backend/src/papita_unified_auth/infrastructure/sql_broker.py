@@ -35,6 +35,7 @@ from papita_unified_auth.infrastructure.models import (
     TenantMembershipModel,
     TenantModel,
 )
+from papita_unified_auth.infrastructure.sql_registry import query_administered_tenant_ids
 
 _DEFAULT_TICKET_TTL = MAX_CHANNEL_TICKET_TTL_SECONDS
 
@@ -80,6 +81,9 @@ class SqlBrokerRepository(BrokerRepositoryPort):
                 return None
             return TenantView(tenant_id=row.id, active=row.status == "active")
 
+    def _administered_tenants(self, principal_id: UUID) -> frozenset[UUID]:
+        return query_administered_tenant_ids(self._sessions, principal_id)
+
     def find_principal_by_identity(self, issuer: str, subject: str) -> PrincipalView | None:
         """Principal linked to the verified upstream ``(issuer, subject)``."""
         with self._sessions.unscoped_session(reason="upstream identity lookup") as session:
@@ -90,12 +94,34 @@ class SqlBrokerRepository(BrokerRepositoryPort):
             ).one_or_none()
             if row is None:
                 return None
-            return PrincipalView(
-                principal_id=row.id,
-                active=row.status == "active",
-                awaiting_first_sign_in=row.status == "invited",
-                platform_operator=row.platform_operator,
-            )
+            principal_id = row.id
+            status = row.status
+            operator = bool(row.platform_operator)
+        administered = self._administered_tenants(principal_id) if status == "active" else frozenset()
+        return PrincipalView(
+            principal_id=principal_id,
+            active=status == "active",
+            awaiting_first_sign_in=status == "invited",
+            platform_operator=operator,
+            administered_tenant_ids=administered,
+        )
+
+    def get_principal_view(self, principal_id: UUID) -> PrincipalView | None:
+        """Principal lookup by id for console and LAN break-glass checks."""
+        with self._sessions.unscoped_session(reason="broker principal lookup") as session:
+            row = session.get(PrincipalModel, principal_id)
+            if row is None:
+                return None
+            status = row.status
+            operator = bool(row.platform_operator)
+        administered = self._administered_tenants(principal_id) if status == "active" else frozenset()
+        return PrincipalView(
+            principal_id=principal_id,
+            active=status == "active",
+            awaiting_first_sign_in=status == "invited",
+            platform_operator=operator,
+            administered_tenant_ids=administered,
+        )
 
     def activate_first_sign_in(self, *, tenant_id: UUID, principal_id: UUID) -> None:
         """Activate an invited principal and its invited membership; every other state is left alone."""

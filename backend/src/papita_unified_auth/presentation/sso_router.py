@@ -105,11 +105,12 @@ def cognito_callback(
     if code is None:
         raise UpstreamAuthenticationFailedError("the upstream sign-in was not completed")
     outcome = sso.complete.execute(server_state=state, upstream_code=code, zone=zone)
+    max_age = sso.admin_session_cookie_max_age if outcome.admin_session else sso.session_cookie_max_age
     response = RedirectResponse(outcome.redirect_url, status_code=302, headers={"Cache-Control": _NO_STORE})
     response.set_cookie(
         SESSION_COOKIE,
         outcome.session_id,
-        max_age=sso.session_cookie_max_age,
+        max_age=max_age,
         secure=True,
         httponly=True,
         samesite="lax",

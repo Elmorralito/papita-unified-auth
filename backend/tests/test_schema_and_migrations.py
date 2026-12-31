@@ -43,7 +43,7 @@ def _render_sql(*, upgrade: bool) -> str:
         return script._downgrade_revs("0001", rev)  # type: ignore[arg-type, return-value]
 
     fn = run_upgrade if upgrade else run_downgrade
-    starting = None if upgrade else "0002"
+    starting = None if upgrade else "0003"
     with EnvironmentContext(
         Config(),
         script,
@@ -88,6 +88,7 @@ def test_offline_migrations_emit_rls_append_only_and_reversible_downgrade() -> N
         assert f"REVOKE UPDATE, DELETE, TRUNCATE ON {append_table} FROM {TENANCY.app_role}" in sql_up
 
     sql_down = _render_sql(upgrade=False)
+    assert "ALTER TABLE tenant_membership DROP COLUMN tenant_admin" in sql_down
     for table_name in (*RING2_TENANT_RLS_TABLES, *RING1_GLOBAL_TABLES, *RLS_EXEMPT_TABLES):
         assert f"DROP TABLE {table_name}" in sql_down
 

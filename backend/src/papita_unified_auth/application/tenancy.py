@@ -13,6 +13,7 @@ from papita_unified_auth.application.registry import Actor
 from papita_unified_auth.application.registry_ports import AuditEntry
 from papita_unified_auth.domain.entities import TenantStatus
 from papita_unified_auth.domain.errors import (
+    DelegatedAdminForbiddenError,
     InvalidSubscriptionError,
     InvalidTenantError,
     RegistryEntityNotFoundError,
@@ -52,9 +53,12 @@ class ReadTenants:
 
     context: AdminContext
 
-    def all(self) -> tuple[TenantRecord, ...]:
-        """Every tenant ordered by slug."""
-        return self.context.store.list_tenants()
+    def all(self, *, actor: Actor | None = None) -> tuple[TenantRecord, ...]:
+        """Every tenant ordered by slug (narrowed to administered tenants for a ``tenant_admin``)."""
+        records = self.context.store.list_tenants()
+        if actor is not None and not actor.is_platform_operator:
+            return tuple(record for record in records if record.tenant_id in actor.administered_tenant_ids)
+        return records
 
     def one(self, tenant_id: UUID) -> TenantRecord:
         """One tenant; an unknown id is reported as not found."""
@@ -203,7 +207,18 @@ class SetSubscription:
             raise RegistryEntityNotFoundError("the tenant does not exist")
         with self.context.store.transaction(tenant_id) as tx:
             current = next((item for item in tx.subscriptions() if item.app_id == app.app_id), None)
-            ceiling = self._ceiling(app, current, zone_ceiling)
+            if not actor.is_platform_operator:
+                if current is None:
+                    raise DelegatedAdminForbiddenError(
+                        "only a platform operator can subscribe a tenant to a new application"
+                    )
+                ceiling = self._ceiling(app, current, zone_ceiling)
+                if not ceiling <= current.zone_ceiling:
+                    raise DelegatedAdminForbiddenError(
+                        "a tenant administrator cannot widen the platform subscription zone ceiling"
+                    )
+            else:
+                ceiling = self._ceiling(app, current, zone_ceiling)
             if enabled and not app.active and (current is None or not current.enabled):
                 raise InvalidSubscriptionError("a disabled application cannot be enabled for a tenant")
             tx.save_subscription(app.app_id, enabled=enabled, zone_ceiling=ceiling)
